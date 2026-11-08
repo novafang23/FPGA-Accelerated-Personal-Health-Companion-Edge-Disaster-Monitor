@@ -12,7 +12,7 @@ contracts, and the honest list of what is *not* verified.
 | Repo | `FPGA-Accelerated-Personal-Health-Companion-Edge-Disaster-Monitor` |
 | Branch | `main` |
 | What it is | Offline, wearable, multi-hazard health + environment monitor for first responders, evacuees, industrial workers |
-| Status | Bench prototype working end-to-end. Wearable PCB is **design intent only** (not fabricated): Rev A = **44 mm wrist watch**, 40 × 38 mm board: ESP32-S3-WROOM-1U **plus a bare SLG47910C** placed on-board |
+| Status | Bench prototype working end-to-end. Wearable PCB is **design intent only** (not fabricated): Rev A = **44 mm wrist watch**, 40 × 38 mm board: ESP32-S3-WROOM-1U **plus a bare SLG47910V (`STQFN-24`)** placed on-board |
 | Regulatory | **Not a medical device.** Research / competition prototype |
 
 ---
@@ -34,7 +34,7 @@ contracts, and the honest list of what is *not* verified.
                │ SPI2 @1 MHz          │  • SoftAP HTTP server         │
                ▼                      └───────────────────────────────┘
    ┌──────────────────────────────┐                  ▲
-   │ Renesas ForgeFPGA SLG47910C  │                  │ mutex-protected
+   │ Renesas ForgeFPGA SLG47910V  │                  │ mutex-protected
    │  • 8-tap running-sum MAF     │                  │ shared state
    │  • 4-state systolic peak det │──────────────────┘
    │  • crest timestamp latch     │
@@ -55,10 +55,10 @@ sample period. It does **not** give sub-sample timing — see §7.2.
 
 | Role | Part | Notes |
 |---|---|---|
-| Active target | Vicharak **ShrikeFi** — ESP32-S3 + Renesas ForgeFPGA SLG47910C | The board everything runs on today |
+| Active target | Vicharak **ShrikeFi** — ESP32-S3 + Renesas ForgeFPGA SLG47910V | The board everything runs on today |
 | Verified baseline | Xilinx **Zynq-7000** `xc7z020clg400-1` | RTL parity target, Vivado ML 2022.2 OOC synthesis |
 | MCU module | **ESP32-S3-WROOM-1-N8R2** | 8 MB flash, 2 MB PSRAM, PCB antenna, 25.5×18.0 mm |
-| FPGA | **SLG47910C** | 1120 5-input LUTs, 140 CLBs, 50 MHz internal ring oscillator. Repo records the package as **WLCSP-20** (0.4 mm pitch) — verify before designing hardware |
+| FPGA | **SLG47910V** | 1120 5-input LUTs, 140 CLBs, 50 MHz internal ring oscillator, **24-pin `STQFN-24` (2.5 × 2.5 mm, 0.4 mm pitch)** (`package="26"` in `hardware/shrikefi/forgefpga_project/FPGA-SHRIKE.ffpga`), dual-supply (`1.1 V VDDC` on `PIN_22` + `3.3 V VDDIO` on `PIN_21`, `GND` on `PIN_12`), PCF pins `16, 17, 18, 19, 7` |
 
 ### 2.2 Voltage rules (non-negotiable)
 
@@ -115,42 +115,51 @@ Bus runs at **100 kHz** on GPIO1/2. Pull-ups 3.3 kΩ to 3.3 V.
 MAX30102 core supply is **1.8 V** with `VLED+` at 3.3 V — a bare-IC design needs a
 1.8 V rail plus an I2C level translator (see `docs/VALOR_WEARABLE_PCB_DESIGN_GUIDE.md`).
 
-### 2.5 ForgeFPGA SPI link
+### 2.5 ForgeFPGA SPI link (`SLG47910V` `STQFN-24`)
 
-| Signal | MCU | FPGA pin | Notes |
+Package: **24-pin `STQFN-24` (2.5 × 2.5 mm, 0.4 mm pitch)** (`SLG47910V`, `package="26"` in `hardware/shrikefi/forgefpga_project/FPGA-SHRIKE.ffpga`, constrained by `hardware/shrikefi/forgefpga_pins.pcf`).
+Power rails: **`1.1 V VDDC` (`PIN_22`)** + **`3.3 V VDDIO` (`PIN_21`)**, **`GND` (`PIN_12`)**. Exact `PCF` signal pins: **`16, 17, 18, 19, 7`**.
+
+| Signal | MCU | FPGA `STQFN-24` pin | Notes |
 |---|---|---|---|
-| SCK | GPIO12 | `PIN_16` | 1 MHz runtime, 16 MHz during bitstream load |
-| SS_n | GPIO10 | `PIN_17` | driven manually per transaction |
-| MOSI | GPIO11 | `PIN_18` | 8-bit optical sample |
-| MISO | GPIO13 | `PIN_19` | bit7 = beat, bits[6:0] = filtered sample |
-| Beat LED | — | `PIN_7` (`led_user`) | flashes on every crest |
-| OSC_EN | — | tied high | runs from internal 50 MHz oscillator |
+| SCK | GPIO12 | `PIN_16` (`GPIO3_IN`) | 1 MHz runtime, 16 MHz during bitstream load |
+| SS_n | GPIO10 | `PIN_17` (`GPIO4_IN`) | driven manually per transaction |
+| MOSI | GPIO11 | `PIN_18` (`GPIO5_IN`) | 8-bit optical sample |
+| MISO | GPIO13 | `PIN_19` (`GPIO6_OUT` / `PIN_19_OE`) | bit7 = beat, bits[6:0] = filtered sample |
+| Beat LED | — | `PIN_7` (`led_user` / `GPIO16_OUT`) | flashes on every crest |
+| VDDIO | — | `PIN_21` | `3.3 V` I/O supply (`+3V3_FPGA`) |
+| VDDC | — | `PIN_22` | `1.1 V` core supply (`+1V1_FPGA_CORE` via `TLV70011DCKR` LDO) |
+| GND | — | `PIN_12` | ground return |
+| OSC_EN | — | tied high (internal) | runs from internal 50 MHz oscillator |
 
 SPI mode 0. The bitstream is loaded over **this same bus** at every boot.
 `docs/reference/shrike_board/Web_FPGA_programmer.ino` is the original Vicharak
 reference sequence the firmware mirrors.
 
-### 2.6 External connector pinouts
+### 2.6 External connector pinouts & Rev 0 Carrier (`hardware/pcb/rev0_carrier/valor-rev-0-carrier.kicad_sch`)
 
-**PMS5003 — 8-pin 1.25 mm JST-GH.** Logic is 3.3 V; fan and laser need **5 V**.
+**PMS5003 (`J3`) — 8-pin 1.25 mm JST-GH.** Logic is 3.3 V; fan and laser need **5 V**.
 
 | Pin | Function | Connect to |
 |---|---|---|
 | 1 | **VCC (5 V)** | 5 V / VBUS |
 | 2 | **GND** | GND |
 | 3 | `SET` mode select | 3.3 V or floating (normal run) |
-| 4 | `RX` | ESP32 GPIO18 (optional) |
-| 5 | `TX` | ESP32 GPIO14 |
+| 4 | `RX` | ESP32 GPIO18 (`PMS_TX`, optional) |
+| 5 | `TX` | ESP32 GPIO14 (`PMS_RX`) |
 | 6 | `RESET` | leave open (low = reset) |
 | 7, 8 | NC | leave open |
 
 9600 8N1. Measure 5 V between **pin 1 and pin 2** (expect ~4.9–5.1 V under load).
 
-**GNSS (u-blox NEO-M8N breakout; Quectel L89-HS compatible):** `VCC`→3.3 V,
-`GND`, `TXD`→GPIO16, `RXD`→GPIO17, RF→U.FL or ceramic antenna. NMEA-0183 at 9600.
+**Rev 0 Plug-and-Play Carrier Module Header Pin Orders (`hardware/pcb/rev0_carrier/valor-rev-0-carrier.kicad_sch`):**
 
-**OLED:** 4-pin I2C module (GND, VCC, SCL, SDA). A bare 14-pin panel needs an
-SSD1306 die plus charge pump and is a separate design.
+- **`J2` PPG + Skin Temp Pod (`MAX30102/MAX30101 + TMP117`, 4-pin JST-SH):** `1=3V3, 2=GND, 3=SCL (GPIO2), 4=SDA (GPIO1)`.
+- **`J4` GPS (`GY-GPSU3-NEO` u-blox NEO-M8N breakout; Quectel L89-HS compatible, 4-pin 2.54 mm female socket):** `1=VCC (3V3), 2=RX (connected to ESP32 GPS_TX / GPIO17), 3=TX (connected to ESP32 GPS_RX / GPIO16), 4=GND`. NMEA-0183 at 9600.
+- **`J5` OLED (`SSD1306` 4-pin I2C module, 2.54 mm female socket):** `1=GND, 2=VCC (3V3), 3=SCL (GPIO2), 4=SDA (GPIO1)`. (A bare 14-pin panel needs an SSD1306 die plus charge pump and is a separate design.)
+- **`J6` BME280 (`GYBMEP` 4-pin I2C `0x76` module, 2.54 mm female socket):** `1=VIN (3V3), 2=GND, 3=SCL (GPIO2), 4=SDA (GPIO1)`.
+- **`J7` MPU6050 (`GY-521` 4-pin I2C `0x68` module, 2.54 mm female socket):** `1=VCC (3V3), 2=GND, 3=SCL (GPIO2), 4=SDA (GPIO1)`.
+- **`JA` / `JB` ShrikeFi 19-pin female sockets & `BZ1` (`TMB12A05` 5 V Active Magnetic Buzzer + `R6` `2.2 kΩ` parallel bleed + `D1` `1N4148WS` + `Q1` `AO3400A`):** verified by `hardware/pcb/rev0_carrier/verify_rev0_schematic.py`.
 
 ### 2.7 Power (bench prototype)
 

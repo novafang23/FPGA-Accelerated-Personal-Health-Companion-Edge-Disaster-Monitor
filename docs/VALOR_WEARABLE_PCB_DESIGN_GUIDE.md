@@ -7,10 +7,10 @@ specification to be met, not a result.
 | Field | Value |
 |---|---|
 | Project | SIH26181 — VALOR |
-| Revision | **Rev A** — single board: ESP32-S3 module **plus a bare SLG47910C** |
+| Revision | **Rev A** — single board: ESP32-S3 module **plus a bare SLG47910V** |
 | Form factor | **Wrist watch**, 44 mm round case, 40 × 38 mm PCB |
 | MCU | **ESP32-S3-WROOM-1U-N8R2** (U.FL, no PCB antenna, no keep-out) |
-| FPGA | **bare Renesas SLG47910C (U16)**, WLCSP-20, placed on this board |
+| FPGA | **bare Renesas SLG47910V (U16)**, **24-pin `STQFN-24` (2.5 × 2.5 mm, 0.4 mm pitch)**, placed on this board |
 | Display | **0.66" 64×48 SSD1306 I2C module** (18 × 18 mm) |
 | Primary PPG | **MAX30101** (green + red + IR) — see §15 |
 | Off-board | PMS5003 and GNSS are **not** on the watch; 4-pin demo connectors only |
@@ -36,19 +36,20 @@ specification to be met, not a result.
 | | **Rev A (this document)** | Rev B (later) |
 |---|---|---|
 | Compute | `ESP32-S3-WROOM-1U` module + U.FL antenna | Bare ESP32-S3 + bare FPGA |
-| FPGA | **bare SLG47910C (U16)** on this board | same package, tighter layout |
+| FPGA | **bare SLG47910V (U16)** on this board | same package, tighter layout |
 | Board | 40 × 38 mm watch PCB | smaller, single die pair |
 | Goal | Prove the **watch form factor and the optics** | Miniaturise |
-| Assembly risk | **High** — WLCSP-20 at 0.4 mm pitch, plus double-sided SMD | High |
+| Assembly risk | **High** — `STQFN-24` (2.5 × 2.5 mm, 0.4 mm pitch, 24-pin), plus double-sided SMD | High |
 
-> **Assembly reality.** This is not a beginner board: 15 surface-mount ICs including a
-> 2 × 2 mm WSON, an optical LGA-14, a QFN-24 and a **WLCSP-20 at 0.4 mm pitch**, on
+> **Assembly reality.** This is not a beginner board: 16 surface-mount ICs including a
+> 2 × 2 mm WSON, an optical LGA-14, a QFN-24 and a **`STQFN-24` (2.5 × 2.5 mm, 0.4 mm pitch, 24-pin)**, on
 > both sides of a 4-layer 0.8 mm board. Double-sided assembly means two reflow passes,
 > double-sided fees, and mostly extended components — roughly ₹15,000–22,000 for five
 > assembled boards landed in India.
 >
 > **Build a Rev 0 first**: a 2-layer practice carrier (₹600–1200) taking the
-> `WROOM-1U` on headers with sensors on breakout modules. It teaches KiCad, footprints,
+> ShrikeFi / `WROOM-1U` on headers (`JA`/`JB`) with sensors on breakout modules
+> (`hardware/pcb/rev0_carrier/valor-rev-0-carrier.kicad_sch`). It teaches KiCad, footprints,
 > ground pours and Gerber export with nothing expensive at risk, and validates the
 > optics and enclosure before the real spin.
 
@@ -71,7 +72,7 @@ ground plane.
 | Cell | 25 × 20 × 3 mm | bottom face, offset toward 12 o'clock |
 | MAX30101 + TMP117 | ~10 × 6 mm | bottom face at **6 o'clock** |
 | Power section | ~10 × 8 mm | beside the module |
-| **U16 FPGA + C16/C17** | ~4 × 4 mm | top face, within ~8 mm of the module's SPI pins |
+| **U16 FPGA (`STQFN-24`, 2.5 × 2.5 mm) + U17 1.1 V LDO + C16/C17/C22/C23** | ~5 × 5 mm | top face, within ~8 mm of the module's SPI pins |
 
 18 + 18 = **36 mm** of length, plus 1 mm margins → **38 mm**. Width is set by the
 module at 25.5 mm, but 40 mm is chosen so the 6 o'clock sensor end has room for the
@@ -126,7 +127,7 @@ onto the wrist rather than lifting it.
 | Ref | Part | Face | Notes |
 |---|---|---|---|
 | U1 | **ESP32-S3-WROOM-1U-N8R2** | Top | 8 MB flash, 2 MB PSRAM, **U.FL antenna** |
-| **U16** | **Renesas SLG47910C** | Top | **WLCSP-20, 0.4 mm pitch** — 1120 LUT5s, internal 50 MHz osc. The FPGA is NOT inside the ESP32 module |
+| **U16** | **Renesas SLG47910V** | Top | **24-pin `STQFN-24` (2.5 × 2.5 mm, 0.4 mm pitch)** (`package="26"` in `FPGA-SHRIKE.ffpga`) — 1120 LUT5s, internal 50 MHz osc, dual-supply (`PIN_22 = VDDC +1.1 V`, `PIN_21 = VDDIO +3.3 V`, `PIN_12 = GND`). The FPGA is NOT inside the ESP32 module |
 | ANT1 | 2.4 GHz FPC antenna + U.FL lead | Case/strap | keep clear of PPG and cell |
 | U2 | **MAX30101EFD+T** | **Bottom** | **VDD 1.8 V, VLED+ VBAT**. Green for wrist HR, red/IR for SpO2. Same LGA-14 land pattern as the MAX30102 it replaces |
 | U15 | DRV2605 + LRA (optional) | Bottom | haptic alert — silent SOS feedback |
@@ -141,12 +142,13 @@ onto the wrist rather than lifting it.
 |---|---|---|
 | U7 | AP2112K-3.3 | main rail |
 | U8 | AP2112K-1.8 | **PPG core rail** |
+| **U17** | **TLV70011DCKR / XC6220B111MR-G** | **1.1 V 200 mA LDO (SC-70-5 / SOT-23-5)** powered from switched `+3V3_FPGA`, supplying `+1V1_FPGA_CORE` to `U16` `PIN_22 (VDDC)` with `100 nF` (`C22`) + `4.7 µF` (`C23`) decoupling |
 | U9 | MCP73831T-2ACI/OT | charge from pogo contacts |
 | U10/U11 | DW01A + FS8205A | cell protection (mandatory, worn against skin) |
 | U12 | PCA9306 | **I2C 3.3 V ↔ 1.8 V** |
 | U13 | MAX17048 | fuel gauge, I2C **0x36** (firmware does not read it — §8.4) |
 | U14 | Load switch / ideal diode | runs from charge input with no cell |
-| Q1/Q2/Q3 | 2N7002 ×2, AO3401A | buzzer, FPGA power gate |
+| Q1/Q2/Q3 | `AO3400A` (`Q1`, `Q3`), `AO3401A` (`Q2`) | `Q1`: low-side N-FET buzzer driver; `Q3`: N-FET pre-driver (`AO3400A`, gate driven by `GPIO9` with `100 kΩ` pull-down) pulling P-FET high-side load switch `Q2` (`AO3401A`, `100 kΩ` source-to-gate pull-up) gate LOW when `GPIO9 = HIGH` |
 
 ### 3.3 Connectors and electromechanical
 
@@ -160,8 +162,8 @@ onto the wrist rather than lifting it.
 | J6 | JST-SH 4-pin | PMS5003 (5 V) — external, not worn |
 | J7 | JST-GH 4-pin | GNSS — external |
 | SW1, SW2 | Side tactile 3 × 4 mm | SOS / reset, on the case side |
-| BZ1 | Piezo 5 × 5 mm | alarm; needs a sound port |
-| D1–D3 | LEDs | charge / power / beat |
+| **BZ1** | **`TMB12A05` (LCSC `C96150`)** | **5 V Active Magnetic Buzzer** (or 5 × 5 mm SMD piezo with parallel 2.2 kΩ bleed resistor `R6` and flyback diode `D1` `1N4148WS` driven by `Q1` `AO3400A` — see §5.8) |
+| D1–D3 | `1N4148WS` (`D1` flyback) + LEDs | buzzer flyback diode (`D1`) + charge / power / beat LEDs |
 
 **No USB-C on the watch.** It costs 66 mm², 3 mm of thickness and an ingress path.
 Flashing and recovery go over the pogo UART pads, which `esptool` supports exactly
@@ -170,12 +172,15 @@ like a USB-UART bridge. Use the existing bench board for convenient USB work.
 ### 3.4 Passives
 
 Decoupling and gate networks as before: R1/R2 5.1 kΩ (only needed where USB-C is
-present — omit on the watch), R3/R4 3.3 kΩ (I2C 3.3 V), R5 10 kΩ (PROG, 100 mA), R6/R7
-2.2 kΩ (I2C 1.8 V), R8 200 kΩ, R9 100 Ω, R10–R12 1 kΩ, R13/R15 100 Ω,
-R14/R16/R17 100 kΩ, R20/R21 1 MΩ (VBAT divider, optional). C1 10 µF, C3 1 µF +
+present — omit on the watch), R3/R4 3.3 kΩ (I2C 3.3 V), R5 10 kΩ (PROG, 100 mA),
+**R6 2.2 kΩ parallel bleed resistor across `BZ1`** (universal active/piezo buzzer network with `D1` `1N4148WS` and `Q1` `AO3400A`),
+2.2 kΩ pull-ups (I2C 1.8 V), R8 200 kΩ, R9 100 Ω, R10–R12 1 kΩ, R13/R15 100 Ω,
+R14/R16/R17 100 kΩ (including `100 kΩ` gate pull-down on `Q3` `GPIO9` and `100 kΩ` source-to-gate pull-up on `Q2`),
+R20/R21 1 MΩ (VBAT divider, optional). C1 10 µF, C3 1 µF +
 C4 10 µF + C5 100 nF (3.3 V), C6 1 µF + C7 10 µF + C8 100 nF (1.8 V), C9 10 µF
 (VLED+), C10 100 nF (MAX30101 VDD), C11 100 nF TMP117, C12 100 nF BME280, C13
-100 nF MPU6050, **C14 100 nF REGOUT**, **C15 2.2 nF CPOUT**, C16/C17 100 nF FPGA,
+100 nF MPU6050, **C14 100 nF REGOUT**, **C15 2.2 nF CPOUT**, C16/C17 100 nF FPGA `VDDIO` (`PIN_21`),
+**C22 100 nF + C23 4.7 µF FPGA `VDDC` (`PIN_22`, `+1V1_FPGA_CORE` from `U17`)**,
 C18 100 nF DW01A, C19 100 nF SOS, C20 1 µF reset, C21 100 nF PCA9306.
 
 ---
@@ -193,38 +198,69 @@ FPGA on-board U16 (GPIO8–13), PMS UART1 GPIO14/18, GNSS UART2 GPIO16/17, USB
 GPIO19/20 (**unused on the watch — leave as test pads**). Strapping pins 0/3/45/46
 stay clean except IO0 which goes to the J3 pogo pad.
 
-### 4.1b ForgeFPGA (U16) — the part the module does not contain
+### 4.1b ForgeFPGA (`U16`, `SLG47910V` `STQFN-24`) & Dual-Supply / Active-HIGH Power Gate
 
 An `ESP32-S3-WROOM-1U` is an Espressif Wi-Fi/BLE module and contains **no FPGA**.
-The ForgeFPGA is a separate die that must be placed on this board.
+The Renesas ForgeFPGA (`SLG47910V`, **24-pin `STQFN-24`, 2.5 × 2.5 mm, 0.4 mm pitch**,
+matching `hardware/shrikefi/forgefpga_project/FPGA-SHRIKE.ffpga` `package="26"` and
+`hardware/shrikefi/forgefpga_pins.pcf`) is a separate die that must be placed on this
+board along with its mandatory **1.1 V core LDO (`U17`)**.
 
-| U16 pin | Net | Notes |
-|---|---|---|
-| `VDD` (both pins) | `+3V3_FPGA` | C16, C17 (100 nF each) |
-| `OSC_EN` | `VDD` | internal 50 MHz oscillator |
-| `PIN_16` | `SPI_SCK` ← GPIO12 | 1 kΩ series |
-| `PIN_17` | `SPI_SS_N` ← GPIO10 | |
-| `PIN_18` | `SPI_MOSI` ← GPIO11 | 1 kΩ series |
-| `PIN_19` | `SPI_MISO` → GPIO13 | |
-| `PIN_7` | beat LED | 1 kΩ to D3 |
-| `EN` | `FPGA_EN` ← GPIO8 | boot-mode latch |
-| supply | via Q3 (AO3401A) | high-side switch driven by Q2 from `FPGA_PWR` (GPIO9) |
+- **Dual-Supply Architecture (`+3V3_FPGA` + `+1V1_FPGA_CORE`):**
+  The `SLG47910V` requires two distinct supply rails:
+  - `PIN_21 = VDDIO` (`+3V3_FPGA`, 3.3 V I/O bank supply, decoupled by `C16`/`C17` `100 nF`).
+  - `PIN_22 = VDDC` (`+1V1_FPGA_CORE`, 1.1 V ± 0.06 V core logic supply, generated by `U17` `TLV70011DCKR` / `XC6220B111MR-G` 1.1 V 200 mA LDO in SC-70-5/SOT-23-5 powered from switched `+3V3_FPGA`, decoupled by `100 nF` + `4.7 µF` ceramic capacitors within 1 mm of `PIN_22`).
+  - `PIN_12 = GND` (ground return).
+- **Active-HIGH Power Gating Topology (`GPIO9` + `GPIO8`):**
+  Because `main_shrikefi.c` drives `PIN_FPGA_EN (GPIO8) = 1` and `PIN_FPGA_PWR (GPIO9) = 1` (`Active-HIGH`) to power and enable the FPGA, driving a P-FET gate directly from `GPIO9` would invert the power polarity and starve the FPGA when `GPIO9 = HIGH`. Instead:
+  - `GPIO9 (FPGA_PWR)` drives the gate of N-FET pre-driver `Q3` (`AO3400A`, with `100 kΩ` pull-down to `GND`).
+  - When `GPIO9 = HIGH`, `Q3` pulls the gate of high-side P-FET load switch `Q2` (`AO3401A`, source on `+3V3`, drain on `+3V3_FPGA`, `100 kΩ` source-to-gate pull-up) LOW, turning on `+3V3_FPGA` and `U17` (`+1V1_FPGA_CORE`).
+  - `GPIO8 (FPGA_EN)` connects to `U17` (`1.1 V` LDO `EN` pin) or `SLG47910V` `PWR_EN` / boot-mode latch.
+
+| U16 `STQFN-24` Pin | Pad / PCF Assignment | Net / Connection | Notes |
+|---|---|---|---|
+| `PIN_21` | `PIN_21=VDDIO` | `+3V3_FPGA` | 3.3 V I/O supply (`C16`, `C17` `100 nF`) |
+| `PIN_22` | `PIN_22=VDDC` | `+1V1_FPGA_CORE` | 1.1 V core supply from `U17` (`TLV70011DCKR` / `XC6220B111MR-G`), `100 nF` + `4.7 µF` decoupling |
+| `PIN_12` | `PIN_12=GND` | `GND` | Ground return |
+| `OSC_EN` | internal resource | `VDD` (internal) | internal 50 MHz oscillator (`set_io clk_en OSC_EN`) |
+| `PIN_16` | `PIN_16=GPIO3/SS_n` (`forgefpga_pins.pcf`: `spi_sck` / `GPIO3_IN`) | `SPI_SCK` ← ESP32 `GPIO12` | 1 kΩ series damping resistor |
+| `PIN_17` | `PIN_17=GPIO4/MOSI` (`forgefpga_pins.pcf`: `spi_ss_n` / `GPIO4_IN`) | `SPI_SS_N` ← ESP32 `GPIO10` | Active-low chip select |
+| `PIN_18` | `PIN_18=GPIO5/MISO` (`forgefpga_pins.pcf`: `spi_mosi` / `GPIO5_IN`) | `SPI_MOSI` ← ESP32 `GPIO11` | 1 kΩ series damping resistor |
+| `PIN_19` | `PIN_19=GPIO6/SCK` (`forgefpga_pins.pcf`: `spi_miso` / `GPIO6_OUT`) | `SPI_MISO` → ESP32 `GPIO13` | Tri-stated via `PIN_19_OE` (`GPIO6_OE`) |
+| `PIN_7` | `PIN_7=GPIO16/LED` (`forgefpga_pins.pcf`: `led_user` / `GPIO16_OUT`) | beat LED (`D3`) | 1 kΩ current-limiting resistor to `D3` |
+| `EN` / `U17.EN` | `FPGA_EN` | `FPGA_EN` ← ESP32 `GPIO8` | Active-HIGH enable to `U17` (`1.1 V` LDO `EN`) or `SLG47910V` `PWR_EN` |
+| Supply gate | `Q3` (`AO3400A`) → `Q2` (`AO3401A`) | `FPGA_PWR` ← ESP32 `GPIO9` | Active-HIGH: `GPIO9` drives `Q3` (`AO3400A`, `100 kΩ` pull-down to `GND`), pulling `Q2` (`AO3401A`, `100 kΩ` source-to-gate pull-up) gate LOW |
 
 Firmware loads the 46,408-byte bitstream over **this same SPI bus** at boot, then
 probes `0x55` expecting `0x00` (success, not failure).
 
-**If the WLCSP cannot be placed** (stock, stencil, X-ray), fall back to a socketed
-**Vicharak ShrikeFi** daughterboard, which already carries both dies. Larger case,
+**If the `STQFN-24` cannot be placed** (stock, stencil, X-ray), fall back to a socketed
+**Vicharak ShrikeFi** daughterboard, which already carries both dies (`hardware/pcb/rev0_carrier/valor-rev-0-carrier.kicad_sch`). Larger case,
 no 0.4 mm-pitch assembly. Decide **before** layout — it changes the whole board.
 
-### 4.2 I2C
+### 4.2 I2C & Rev 0 Plug-and-Play Carrier Connector Pinout Reference
 
 3.3 V segment: module, OLED, TMP117, BME280, MPU6050, MAX17048 — R3/R4 pull-ups.
-1.8 V segment: MAX30101 only — R6/R7. **PCA9306** bridges: `VREF1` 3.3 V,
+1.8 V segment: MAX30101 only — 2.2 kΩ pull-ups. **PCA9306** bridges: `VREF1` 3.3 V,
 `VREF2` 1.8 V, `EN` → 1.8 V via R8.
 
 Addresses: OLED 0x3C, gauge 0x36, TMP117 0x48, MAX30101 0x57, MPU6050 0x68,
 BME280 0x76.
+
+#### Rev 0 Plug-and-Play Carrier Connector Pinouts (`hardware/pcb/rev0_carrier/valor-rev-0-carrier.kicad_sch`)
+
+On the 2-layer Rev 0 breakout carrier (`hardware/pcb/rev0_carrier/valor-rev-0-carrier.kicad_sch`, verified by `hardware/pcb/rev0_carrier/verify_rev0_schematic.py`), every module header uses its exact physical breakout pin order so standard modules plug directly into female sockets (`Connector_PinSocket_2.54mm:PinSocket_1x04_P2.54mm_Vertical`) with zero crossed wires or reverse-polarity hazards:
+
+| Ref | Module / Interface | Footprint | Verified Pin-to-Net Map |
+|---|---|---|---|
+| `JA` | ShrikeFi Header A (19-pin) | `PinSocket_1x19_P2.54mm_Vertical` | `1=5V`, `2=3V3`, `3=GND`, `4=NC (IO0)`, `5=I2C_SDA (IO1)`, `6=I2C_SCL (IO2)`, `7=NC (IO3)`, `8=BUZZER_OUT (IO4)`, `9=SOS_CANCEL (IO5)`, `10=IO6`, `11=IO7`, `12=PMS_RX (IO14)`, `13=GND`, `14..18=NC (IO8–IO13 internal FPGA bus)`, `19=GND` |
+| `JB` | ShrikeFi Header B (19-pin) | `PinSocket_1x19_P2.54mm_Vertical` | `1=5V`, `2=3V3`, `3=GND`, `4=IO48`, `5=IO47`, `6..7=NC`, `8=IO38`, `9..14=NC`, `15=PMS_TX (IO18)`, `16=GPS_TX (IO17)`, `17=GPS_RX (IO16)`, `18=IO15`, `19=GND` |
+| `J2` | MAX30102/MAX30101 + TMP117 Pod | `JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal` | `1=3V3`, `2=GND`, `3=I2C_SCL`, `4=I2C_SDA` |
+| `J3` | PMS5003 PM2.5 Sensor (8-pin) | `JST_GH_BM08B-GHS-TBT_1x08-1MP_P1.25mm_Vertical` | `1=5V`, `2=GND`, `3=3V3 (SET)`, `4=PMS_TX (IO18)`, `5=PMS_RX (IO14)`, `6..8=NC` |
+| `J4` | GNSS (`GY-GPSU3-NEO` 3V3 UART) | `PinSocket_1x04_P2.54mm_Vertical` | `1=3V3 (VCC)`, `2=GPS_TX (IO17 → GNSS RX)`, `3=GPS_RX (IO16 ← GNSS TX)`, `4=GND` |
+| `J5` | SSD1306 OLED Display (I2C `0x3C`) | `PinSocket_1x04_P2.54mm_Vertical` | `1=GND`, `2=3V3 (VCC)`, `3=I2C_SCL`, `4=I2C_SDA` |
+| `J6` | BME280 Env (`GYBMEP` I2C `0x76`) | `PinSocket_1x04_P2.54mm_Vertical` | `1=3V3 (VIN)`, `2=GND`, `3=I2C_SCL`, `4=I2C_SDA` |
+| `J7` | MPU6050 IMU (`GY-521` I2C `0x68`) | `PinSocket_1x04_P2.54mm_Vertical` | `1=3V3 (VCC)`, `2=GND`, `3=I2C_SCL`, `4=I2C_SDA` |
 
 ### 4.3 MAX30101 — by pin name
 
@@ -266,10 +302,18 @@ FETs. Load switch so the board runs from the cradle with no cell fitted.
 ## 5. Stackup and rules
 
 4 layers, **0.8 mm** (its 1.2 mm on a watch is wasted thickness), ENIG.
-L1 signals/top components, L2 solid GND, L3 power (`+3V3`, `+1V8`, `VBUS`), L4
+L1 signals/top components, L2 solid GND, L3 power (`+3V3`, `+1V8`, `+1V1_FPGA_CORE`, `VBUS`), L4
 sensors/skin copper/returns. Signal 0.15 mm, power 0.4 mm, clearance 0.15 mm, via
 0.5/0.25 mm (0.6/0.3 does not fit a watch pitch budget). No sharp corners on any
 skin-facing edge.
+
+### 5.8 Universal Buzzer Circuit (`BZ1` + `R6` + `D1` + `Q1`)
+
+Because `main_shrikefi.c` drives `PIN_BUZZER (GPIO4)` with DC `gpio_set_level(PIN_BUZZER, 1)` during SOS alerts, the buzzer stage uses a universal topology compatible with both DC active magnetic buzzers and PWM passive piezo transducers:
+- **`BZ1`**: `TMB12A05` 5 V Active Magnetic Buzzer (LCSC `C96150`, footprint `Buzzer_Beeper:Buzzer_12x9.5RM7.6` on Rev 0 carrier, or 5 × 5 mm SMD magnetic/piezo transducer on the watch), wired between `+5V` / `VBAT` (`Pin 1`) and `BUZZER_SWITCH` (`Pin 2`).
+- **`R6`**: Parallel `2.2 kΩ` bleed/discharge resistor across `BZ1` (`Pin 1` to `Pin 2`), discharging capacitive piezo elements when `Q1` turns off while remaining transparent to an active magnetic buzzer.
+- **`D1`**: `1N4148WS` (`SOD-323`) flyback diode across `BZ1` (cathode to `+5V` / `VBAT`, anode to `BUZZER_SWITCH`) clamping inductive kickback from `TMB12A05`.
+- **`Q1`**: `AO3400A` (`SOT-23`) low-side N-FET switch (drain to `BUZZER_SWITCH`, source to `GND`, gate driven from `GPIO4 (BUZZER_OUT)` via `100 Ω` series `R3` and `100 kΩ` gate pull-down `R4`).
 
 ---
 
@@ -277,8 +321,8 @@ skin-facing edge.
 
 1. **Module** at 12 o'clock, U.FL connector at the case edge, pigtail routed away
    from the optical window and the cell.
-2. **U16 (FPGA)** top face, immediately beside the module's SPI pins (GPIO10–13),
-   with C16/C17 within 1 mm. Keep it away from the optical window and the U.FL
+2. **U16 (FPGA, `STQFN-24`) + U17 (1.1 V LDO)** top face, immediately beside the module's SPI pins (GPIO10–13),
+   with C16/C17 (`VDDIO`) and C22/C23 (`VDDC`) within 1 mm. Keep it away from the optical window and the U.FL
    pigtail. Its SPI run to the module must be the shortest signal path on the board.
 3. **Display** centre, on top; its aperture is in the cover glass.
 4. **Cell** bottom face, 12 o'clock half. The 3 and 9 o'clock margins (~7.5 mm each)
@@ -508,8 +552,9 @@ thermal design.
 - [ ] Sensor protrusion 0.3–0.5 mm with a hard stop
 - [ ] Pogo pads present for charging **and** UART/EN/IO0 recovery
 - [ ] Case-back convex dome and 6 o'clock sensor position defined
-- [ ] **U16 WLCSP-20 assembly confirmed** (stencil, reflow, X-ray) — or the
-      ShrikeFi-daughterboard fallback chosen and the case resized for it
+- [ ] **U16 `STQFN-24` (2.5 × 2.5 mm, 0.4 mm pitch, 24-pin) assembly confirmed** (stencil, reflow, X-ray), `U17` (`TLV70011DCKR` / `XC6220B111MR-G`, 1.1 V LDO) supplying `+1V1_FPGA_CORE` to `PIN_22 (VDDC)` (`100 nF` + `4.7 µF`) and `+3V3_FPGA` on `PIN_21 (VDDIO)`, with active-HIGH `GPIO9` → `Q3` (`AO3400A`) → `Q2` (`AO3401A`) power gating — or the
+      ShrikeFi-daughterboard fallback (`hardware/pcb/rev0_carrier/valor-rev-0-carrier.kicad_sch`) chosen and the case resized for it
+- [ ] **Universal buzzer (`BZ1` = `TMB12A05` 5 V Active Magnetic Buzzer, LCSC `C96150`)** wired with parallel `2.2 kΩ` bleed resistor `R6`, flyback diode `D1` (`1N4148WS`), and N-FET driver `Q1` (`AO3400A`) so DC `gpio_set_level(PIN_BUZZER, 1)` operates out-of-the-box
 - [ ] Reference designators unique across the whole BOM
 - [ ] ERC zero errors, DRC zero errors
 - [ ] No 3.3 V net within 0.3 mm of skin-contact copper
