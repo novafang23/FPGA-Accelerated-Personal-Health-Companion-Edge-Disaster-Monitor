@@ -1,0 +1,1002 @@
+{
+ "schema": "heypcb.board3d.v1",
+ "boardMtime": 1794000098.259205,
+ "total": 31,
+ "populatedSide": "top",
+ "counts": {
+  "vendor": 30,
+  "envelope": 1
+ },
+ "heightTiers": {
+  "measured": 27,
+  "estimated": 4,
+  "unknown": 0
+ },
+ "vendorPct": 96.8,
+ "missingModels": [
+  "JA"
+ ],
+ "fetchable": 0,
+ "substituted": 0,
+ "licensed": 0,
+ "libraryModels": 0,
+ "matched": 2,
+ "shaped": 1,
+ "nonComponents": [
+  "TP5",
+  "H3",
+  "TP2",
+  "H2",
+  "H4",
+  "TP6",
+  "H1",
+  "TP3",
+  "TP1",
+  "TP4"
+ ],
+ "unverifiedHeights": [
+  {
+   "ref": "SW1",
+   "tier": "estimated",
+   "heightMm": 1.6
+  },
+  {
+   "ref": "C14",
+   "tier": "estimated",
+   "heightMm": 12.0
+  },
+  {
+   "ref": "BZ1",
+   "tier": "estimated",
+   "heightMm": 9.5
+  },
+  {
+   "ref": "JA",
+   "tier": "estimated",
+   "heightMm": 8.5
+  }
+ ],
+ "parts": [
+  {
+   "ref": "C2",
+   "fpid": "Capacitor_SMD:C_0603_1608Metric",
+   "x": 14.5,
+   "y": 21.0,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Capacitor_SMD.3dshapes/C_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.8,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.9,
+   "heightTier": "measured",
+   "heightSource": "Murata GRM188 series, up to 0.90 mm for high-CV parts",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "JB",
+   "fpid": "Connector_PinSocket_2.54mm:PinSocket_1x19_P2.54mm_Vertical",
+   "x": 47.86,
+   "y": 57.5,
+   "rotDeg": 180.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Connector_PinSocket_2.54mm.3dshapes/PinSocket_1x19_P2.54mm_Vertical.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Connector_PinSocket_2.54mm.3dshapes/PinSocket_1x19_P2.54mm_Vertical.step"
+   ],
+   "body": {
+    "wMm": 2.66,
+    "hMm": 48.38,
+    "cxMm": 0.0,
+    "cyMm": 22.86,
+    "source": "fab"
+   },
+   "heightMm": 8.5,
+   "heightTier": "measured",
+   "heightSource": "2.54 mm pin socket, 8.5 mm insulator (top entry)",
+   "role": "wire_exit",
+   "roleLabel": "external sensor cable",
+   "roleConfidence": "high",
+   "opening": "wire_slot"
+  },
+  {
+   "ref": "SW1",
+   "fpid": "Button_Switch_SMD:SW_SPST_TL3342",
+   "x": 55.0,
+   "y": 35.5,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Button_Switch_SMD.3dshapes/SW_SPST_TL3342.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Button_Switch_SMD.3dshapes/SW_SPST_TL3342.step"
+   ],
+   "body": {
+    "wMm": 6.4,
+    "hMm": 5.2,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 1.6,
+   "heightTier": "estimated",
+   "heightSource": "SMD tactile switch family, 1.5-1.75 mm typical",
+   "role": "control",
+   "roleLabel": "push button",
+   "roleConfidence": "high",
+   "opening": "lid_window"
+  },
+  {
+   "ref": "C7",
+   "fpid": "Capacitor_SMD:C_0603_1608Metric",
+   "x": 84.5,
+   "y": 23.5,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Capacitor_SMD.3dshapes/C_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.8,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.9,
+   "heightTier": "measured",
+   "heightSource": "Murata GRM188 series, up to 0.90 mm for high-CV parts",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "C14",
+   "fpid": "Capacitor_THT:CP_Radial_D8.0mm_P3.50mm",
+   "x": 62.75,
+   "y": 28.0,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Capacitor_THT.3dshapes/CP_Radial_D8.0mm_P3.50mm.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Capacitor_THT.3dshapes/CP_Radial_D8.0mm_P3.50mm.step"
+   ],
+   "body": {
+    "wMm": 8.0,
+    "hMm": 8.0,
+    "cxMm": 1.75,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 12.0,
+   "heightTier": "estimated",
+   "heightSource": "Migrated 2026-09-18 from body_info's unsourced substring table (the body DSL's height guess, kept so its cases do not change); a package-family estimate, not a datasheet.",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "R2",
+   "fpid": "Resistor_SMD:R_0603_1608Metric",
+   "x": 79.0,
+   "y": 31.5,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Resistor_SMD.3dshapes/R_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.825,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.45,
+   "heightTier": "measured",
+   "heightSource": "Yageo RC0603 datasheet, thickness 0.45 mm max",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "C3",
+   "fpid": "Capacitor_SMD:C_0603_1608Metric",
+   "x": 15.0,
+   "y": 49.5,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Capacitor_SMD.3dshapes/C_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.8,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.9,
+   "heightTier": "measured",
+   "heightSource": "Murata GRM188 series, up to 0.90 mm for high-CV parts",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "BZ1",
+   "fpid": "Buzzer_Beeper:Buzzer_12x9.5RM7.6",
+   "x": 4.775,
+   "y": 31.856,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Buzzer_Beeper.3dshapes/Buzzer_12x9.5RM7.6.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Buzzer_Beeper.3dshapes/Buzzer_12x9.5RM7.6.step"
+   ],
+   "body": {
+    "wMm": 12.0,
+    "hMm": 12.0,
+    "cxMm": 3.8,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 9.5,
+   "heightTier": "estimated",
+   "heightSource": "Migrated 2026-09-18 from body_info's unsourced substring table (the body DSL's height guess, kept so its cases do not change); a package-family estimate, not a datasheet.",
+   "role": "acoustic",
+   "roleLabel": "buzzer",
+   "roleConfidence": "high",
+   "opening": "grille"
+  },
+  {
+   "ref": "C13",
+   "fpid": "Capacitor_SMD:C_0603_1608Metric",
+   "x": 60.0,
+   "y": 15.5,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Capacitor_SMD.3dshapes/C_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.8,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.9,
+   "heightTier": "measured",
+   "heightSource": "Murata GRM188 series, up to 0.90 mm for high-CV parts",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "R4",
+   "fpid": "Resistor_SMD:R_0603_1608Metric",
+   "x": 54.0,
+   "y": 25.5,
+   "rotDeg": 90.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Resistor_SMD.3dshapes/R_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.825,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.45,
+   "heightTier": "measured",
+   "heightSource": "Yageo RC0603 datasheet, thickness 0.45 mm max",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "C8",
+   "fpid": "Capacitor_SMD:C_0603_1608Metric",
+   "x": 79.0,
+   "y": 27.0,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Capacitor_SMD.3dshapes/C_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.8,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.9,
+   "heightTier": "measured",
+   "heightSource": "Murata GRM188 series, up to 0.90 mm for high-CV parts",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "R1",
+   "fpid": "Resistor_SMD:R_0603_1608Metric",
+   "x": 79.0,
+   "y": 29.0,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Resistor_SMD.3dshapes/R_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.825,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.45,
+   "heightTier": "measured",
+   "heightSource": "Yageo RC0603 datasheet, thickness 0.45 mm max",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "J5",
+   "fpid": "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
+   "x": 10.5,
+   "y": 15.19,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x04_P2.54mm_Vertical.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x04_P2.54mm_Vertical.step"
+   ],
+   "body": {
+    "wMm": 2.76,
+    "hMm": 10.38,
+    "cxMm": 0.0,
+    "cyMm": 3.81,
+    "source": "fab"
+   },
+   "heightMm": 8.5,
+   "heightTier": "measured",
+   "heightSource": "Standard 2.54 mm header: 2.5 mm insulator + 6.0 mm pin ABOVE the board = 8.5 mm. The 11.6 mm pin blank is 11.5 mm overall only because 3.0 mm of it is the tail below the board; this row said 11.5 until 2026-09-10 and drew every header 3 mm too tall (measured against KiCad's own PinHeader model, 8.5 mm) and cleared every lid by 3 mm too much",
+   "role": "wire_exit",
+   "roleLabel": "peripheral bus cable",
+   "roleConfidence": "medium",
+   "opening": "wire_slot"
+  },
+  {
+   "ref": "J3",
+   "fpid": "Connector_JST:JST_GH_BM08B-GHS-TBT_1x08-1MP_P1.25mm_Vertical",
+   "x": 58.0,
+   "y": 20.0,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Connector_JST.3dshapes/JST_GH_BM08B-GHS-TBT_1x08-1MP_P1.25mm_Vertical.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Connector_JST.3dshapes/JST_GH_BM08B-GHS-TBT_1x08-1MP_P1.25mm_Vertical.step"
+   ],
+   "body": {
+    "wMm": 13.25,
+    "hMm": 4.25,
+    "cxMm": 0.0,
+    "cyMm": -0.375,
+    "source": "fab"
+   },
+   "heightMm": 4.4,
+   "heightTier": "measured",
+   "heightSource": "JST BM04B-GHS-TB drawing, 4.4 mm (top entry)",
+   "role": "wire_exit",
+   "roleLabel": "signal cable",
+   "roleConfidence": "medium",
+   "opening": "wire_slot"
+  },
+  {
+   "ref": "J2",
+   "fpid": "Connector_JST:JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal",
+   "x": 84.5,
+   "y": 29.0,
+   "rotDeg": -90.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Connector_JST.3dshapes/JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Connector_JST.3dshapes/JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal.step"
+   ],
+   "body": {
+    "wMm": 6.0,
+    "hMm": 4.25,
+    "cxMm": 0.0,
+    "cyMm": 0.45,
+    "source": "fab"
+   },
+   "heightMm": 2.9,
+   "heightTier": "measured",
+   "heightSource": "JST SM04B-SRSS-TB drawing, 2.9 mm (Qwiic / STEMMA QT side entry)",
+   "role": "port",
+   "roleLabel": "jst_sh port",
+   "roleConfidence": "high",
+   "opening": "wall_aperture"
+  },
+  {
+   "ref": "C12",
+   "fpid": "Capacitor_SMD:C_0603_1608Metric",
+   "x": 58.0,
+   "y": 24.5,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Capacitor_SMD.3dshapes/C_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.8,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.9,
+   "heightTier": "measured",
+   "heightSource": "Murata GRM188 series, up to 0.90 mm for high-CV parts",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "J4",
+   "fpid": "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
+   "x": 61.69,
+   "y": 46.5,
+   "rotDeg": 90.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x04_P2.54mm_Vertical.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x04_P2.54mm_Vertical.step"
+   ],
+   "body": {
+    "wMm": 2.76,
+    "hMm": 10.38,
+    "cxMm": 0.0,
+    "cyMm": 3.81,
+    "source": "fab"
+   },
+   "heightMm": 8.5,
+   "heightTier": "measured",
+   "heightSource": "Standard 2.54 mm header: 2.5 mm insulator + 6.0 mm pin ABOVE the board = 8.5 mm. The 11.6 mm pin blank is 11.5 mm overall only because 3.0 mm of it is the tail below the board; this row said 11.5 until 2026-09-10 and drew every header 3 mm too tall (measured against KiCad's own PinHeader model, 8.5 mm) and cleared every lid by 3 mm too much",
+   "role": "wire_exit",
+   "roleLabel": "external sensor cable",
+   "roleConfidence": "high",
+   "opening": "wire_slot"
+  },
+  {
+   "ref": "J6",
+   "fpid": "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
+   "x": 11.19,
+   "y": 46.5,
+   "rotDeg": 90.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x04_P2.54mm_Vertical.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x04_P2.54mm_Vertical.step"
+   ],
+   "body": {
+    "wMm": 2.76,
+    "hMm": 10.38,
+    "cxMm": 0.0,
+    "cyMm": 3.81,
+    "source": "fab"
+   },
+   "heightMm": 8.5,
+   "heightTier": "measured",
+   "heightSource": "Standard 2.54 mm header: 2.5 mm insulator + 6.0 mm pin ABOVE the board = 8.5 mm. The 11.6 mm pin blank is 11.5 mm overall only because 3.0 mm of it is the tail below the board; this row said 11.5 until 2026-09-10 and drew every header 3 mm too tall (measured against KiCad's own PinHeader model, 8.5 mm) and cleared every lid by 3 mm too much",
+   "role": "wire_exit",
+   "roleLabel": "peripheral bus cable",
+   "roleConfidence": "medium",
+   "opening": "wire_slot"
+  },
+  {
+   "ref": "C11",
+   "fpid": "Capacitor_SMD:C_0603_1608Metric",
+   "x": 29.5,
+   "y": 32.5,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Capacitor_SMD.3dshapes/C_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.8,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.9,
+   "heightTier": "measured",
+   "heightSource": "Murata GRM188 series, up to 0.90 mm for high-CV parts",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "JA",
+   "fpid": "HeyPCB_Made:VALOR_Shrike_HeaderA_1x19_NoCopper14to18",
+   "x": 25.0,
+   "y": 57.5,
+   "rotDeg": 180.0,
+   "side": "top",
+   "dnp": false,
+   "source": "envelope",
+   "declaredModels": [],
+   "body": {
+    "wMm": 2.54,
+    "hMm": 48.26,
+    "cxMm": 0.0,
+    "cyMm": 22.86,
+    "source": "fab"
+   },
+   "heightMm": 8.5,
+   "heightTier": "estimated",
+   "heightSource": "land pattern: pin_header",
+   "noModelAvailable": true,
+   "bodyShape": "pin_header",
+   "role": "wire_exit",
+   "roleLabel": "speaker / audio lead",
+   "roleConfidence": "high",
+   "opening": "wire_slot"
+  },
+  {
+   "ref": "C10",
+   "fpid": "Capacitor_SMD:C_0603_1608Metric",
+   "x": 65.5,
+   "y": 41.5,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Capacitor_SMD.3dshapes/C_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.8,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.9,
+   "heightTier": "measured",
+   "heightSource": "Murata GRM188 series, up to 0.90 mm for high-CV parts",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "C9",
+   "fpid": "Capacitor_SMD:C_0603_1608Metric",
+   "x": 65.5,
+   "y": 43.5,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Capacitor_SMD.3dshapes/C_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.8,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.9,
+   "heightTier": "measured",
+   "heightSource": "Murata GRM188 series, up to 0.90 mm for high-CV parts",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "C5",
+   "fpid": "Capacitor_SMD:C_0603_1608Metric",
+   "x": 75.0,
+   "y": 7.0,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Capacitor_SMD.3dshapes/C_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.8,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.9,
+   "heightTier": "measured",
+   "heightSource": "Murata GRM188 series, up to 0.90 mm for high-CV parts",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "J7",
+   "fpid": "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
+   "x": 71.19,
+   "y": 4.0,
+   "rotDeg": 90.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x04_P2.54mm_Vertical.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x04_P2.54mm_Vertical.step"
+   ],
+   "body": {
+    "wMm": 2.76,
+    "hMm": 10.38,
+    "cxMm": 0.0,
+    "cyMm": 3.81,
+    "source": "fab"
+   },
+   "heightMm": 8.5,
+   "heightTier": "measured",
+   "heightSource": "Standard 2.54 mm header: 2.5 mm insulator + 6.0 mm pin ABOVE the board = 8.5 mm. The 11.6 mm pin blank is 11.5 mm overall only because 3.0 mm of it is the tail below the board; this row said 11.5 until 2026-09-10 and drew every header 3 mm too tall (measured against KiCad's own PinHeader model, 8.5 mm) and cleared every lid by 3 mm too much",
+   "role": "wire_exit",
+   "roleLabel": "peripheral bus cable",
+   "roleConfidence": "medium",
+   "opening": "wire_slot"
+  },
+  {
+   "ref": "R5",
+   "fpid": "Resistor_SMD:R_0603_1608Metric",
+   "x": 29.5,
+   "y": 35.0,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Resistor_SMD.3dshapes/R_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.825,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.45,
+   "heightTier": "measured",
+   "heightSource": "Yageo RC0603 datasheet, thickness 0.45 mm max",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "C1",
+   "fpid": "Capacitor_SMD:C_0603_1608Metric",
+   "x": 14.5,
+   "y": 19.0,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Capacitor_SMD.3dshapes/C_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.8,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.9,
+   "heightTier": "measured",
+   "heightSource": "Murata GRM188 series, up to 0.90 mm for high-CV parts",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "R3",
+   "fpid": "Resistor_SMD:R_0603_1608Metric",
+   "x": 51.5,
+   "y": 25.5,
+   "rotDeg": -90.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Resistor_SMD.3dshapes/R_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.825,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.45,
+   "heightTier": "measured",
+   "heightSource": "Yageo RC0603 datasheet, thickness 0.45 mm max",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "C4",
+   "fpid": "Capacitor_SMD:C_0603_1608Metric",
+   "x": 15.0,
+   "y": 43.5,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Capacitor_SMD.3dshapes/C_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.8,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.9,
+   "heightTier": "measured",
+   "heightSource": "Murata GRM188 series, up to 0.90 mm for high-CV parts",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "Q1",
+   "fpid": "HeyPCB_Verified:SOT95P280X125-3N",
+   "x": 52.5,
+   "y": 30.0,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Package_TO_SOT_SMD.3dshapes/SOT-23-3.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Package_TO_SOT_SMD.3dshapes/SOT-23-3.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 2.9,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 1.2,
+   "heightTier": "measured",
+   "heightSource": "KiCad model: SOT-23-3",
+   "matchedModel": {
+    "footprint": "Package_TO_SOT_SMD:SOT-23-3",
+    "model": "${KICAD10_3DMODEL_DIR}/Package_TO_SOT_SMD.3dshapes/SOT-23-3.step",
+    "rotationDeg": 0,
+    "landErrorMm": 0.0167,
+    "label": "SOT-23-3 (KiCad library)",
+    "kind": "kicad-library",
+    "license": "CC-BY-SA-4.0 with the KiCad libraries exception",
+    "attribution": "KiCad Libraries Team"
+   },
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "D1",
+   "fpid": "HeyPCB_Verified:DIOM255130X110N",
+   "x": 57.5,
+   "y": 30.0,
+   "rotDeg": 180.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Diode_SMD.3dshapes/D_SOD-323.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Diode_SMD.3dshapes/D_SOD-323.step"
+   ],
+   "body": {
+    "wMm": 2.55,
+    "hMm": 1.3,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 1.11,
+   "heightTier": "measured",
+   "heightSource": "KiCad model: D_SOD-323",
+   "matchedModel": {
+    "footprint": "Diode_SMD:D_SOD-323",
+    "model": "${KICAD10_3DMODEL_DIR}/Diode_SMD.3dshapes/D_SOD-323.step",
+    "rotationDeg": 0,
+    "landErrorMm": 0.025,
+    "label": "D_SOD-323 (KiCad library)",
+    "kind": "kicad-library",
+    "license": "CC-BY-SA-4.0 with the KiCad libraries exception",
+    "attribution": "KiCad Libraries Team"
+   },
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  },
+  {
+   "ref": "C6",
+   "fpid": "Capacitor_SMD:C_0603_1608Metric",
+   "x": 75.0,
+   "y": 9.0,
+   "rotDeg": 0.0,
+   "side": "top",
+   "dnp": false,
+   "source": "vendor",
+   "modelPath": "/data/projects/.cache/3dmodels-overlay-319da9296052/Capacitor_SMD.3dshapes/C_0603_1608Metric.step",
+   "declaredModels": [
+    "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0603_1608Metric.step"
+   ],
+   "body": {
+    "wMm": 1.6,
+    "hMm": 0.8,
+    "cxMm": 0.0,
+    "cyMm": 0.0,
+    "source": "fab"
+   },
+   "heightMm": 0.9,
+   "heightTier": "measured",
+   "heightSource": "Murata GRM188 series, up to 0.90 mm for high-CV parts",
+   "role": "internal",
+   "roleLabel": "internal part",
+   "roleConfidence": "high",
+   "opening": "none"
+  }
+ ],
+ "note": "source=vendor: the footprint's declared 3D model resolves on this machine and kicad-cli embeds it \u2014 or, with embeddedModel, it is a model the board file itself carries (kicad-embed://, every model of a board converted from Altium), which kicad-cli reads out of the board. source=envelope: it does not, so the 3D outputs carry a solid at the part's own body size (its Fab outline, or the courtyard where it draws none) at its known height instead, coloured by part kind \u2014 heightTier says how much to trust that height. fetchable=true: an official-library model the next export fetches into the runner's cache. substituted: the body is a stand-in of the same package and size, because KiCad ships no model for that footprint. noModelAvailable=true: no model exists and none can be fetched. matchedModel: a vendor body that is KiCad's own library model for a KiCad footprint whose pads this footprint matches (turned rotationDeg, landErrorMm apart), injected into the exports. licensedModel: the envelope is drawn with a real model of this exact land pattern, a manufacturer's or KiCad's own, published under the KiCad libraries licence (label, licence and source URL given) \u2014 not a derived body and not the footprint's declared model. licensedModel on a source=vendor row (with libraryPath): the declared model is one KiCad never shipped, and HeyPCB ships its own drawing of the part under that name, drawn from the maker's published dimensions in the footprint's frame; kicad-cli embeds it like any library model. bodyShape: which derived body the envelope is drawn as (kicad_tools.partbodies: chip, gullwing, noleads, bga, pin_header, can, crystal_smd, wtb_housing, module, led_plcc, usb_c_receptacle, buzzer, ...) \u2014 a representative parametric solid built from the part's own pads, Fab outline and height, never vendor CAD; a row without one is drawn as a plain box. heightSource 'land pattern: <family>' means the table had no row and the pattern supplied the height (tier estimated); 'declared model name states the body height (<stem>)' means the table had no row and the footprint's own model name gave it (an -H3.0 in the stem; tier estimated). The case compiler (mech/parts) keeps the table's own number, so the two can differ. nonComponents: fiducials, test points, logos, holes, and copper that carries no part (a Tag-Connect land, a touch electrode, a via placed as a footprint, a trace antenna, a wire's hole, the board's own pin rows placed as one footprint) \u2014 no row, no body; a designator several of them share is listed once. dnp=true: marked do not populate \u2014 not on the built board, so the 3D outputs draw no body for it (only its pads and holes); the 3D tab's file carries a see-through ghost of it that its Not fitted switch shows (notFitted lists them). completion.bodyBudgetExceeded names parts drawn as boxes because the board's derived bodies passed the triangle budget.",
+ "fetch": {
+  "enabled": true,
+  "requested": 0,
+  "unofficial": 0,
+  "cached": 0,
+  "fetched": 0,
+  "missing": 0,
+  "failed": 0,
+  "deferred": 0,
+  "elapsedS": 0.0
+ },
+ "completion": {
+  "added": 1,
+  "frame": {
+   "ok": true,
+   "anchor": "body",
+   "planesFrom": "named",
+   "upAxis": "y",
+   "planeAxes": [
+    "x",
+    "z"
+   ],
+   "signs": [
+    1.0,
+    1.0
+   ],
+   "verifiedBy": 30,
+   "refinedMm": 0.0,
+   "boardTopMm": 1.531,
+   "boardBottomMm": 0.0,
+   "residualMm": 0.0
+  },
+  "visualRegistration": {
+   "ok": true,
+   "datum": "nominal_slab_midplane",
+   "planResidualMm": [
+    3.5762786865234375e-06,
+    1.341104507446289e-06
+   ],
+   "dielectricThicknessMm": 1.5306000132113695,
+   "nominalThicknessMm": 1.6,
+   "nominalBottomMm": -0.03469999339431529,
+   "parts": 31
+  },
+  "bodyTriangles": 1200,
+  "reader": "json",
+  "writer": "append",
+  "markings": {
+   "parts": 0,
+   "ms": 0
+  },
+  "fellBackToBoardOnly": false
+ }
+}

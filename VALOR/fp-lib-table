@@ -1,0 +1,5 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "HeyPCB_Made")(type "KiCad")(uri "${KIPRJMOD}/heypcb-libs/HeyPCB_Made.pretty")(options "")(descr ""))
+  (lib (name "HeyPCB_Verified")(type "KiCad")(uri "${KIPRJMOD}/heypcb-libs/HeyPCB_Verified.pretty")(options "")(descr ""))
+)

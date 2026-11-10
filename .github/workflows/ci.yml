@@ -22,6 +22,11 @@ jobs:
         run: python3 scripts/check_presentation_claims.py
       - name: Verify every relative doc link resolves
         run: python3 tools/check_doc_links.py
+      - name: Verify Rev 0 Carrier PCB & Manufacturing Release Package
+        run: |
+          python3 hardware/pcb/rev0_carrier/verify_rev0_schematic.py
+          python3 hardware/pcb/rev0_carrier/verify_manufacturing_release.py --skip-kicad-cli-if-unavailable
+          python3 hardware/pcb/rev0_carrier/test_fabrication_release.py
 
   lint:
     name: Lint (Verilator)
@@ -164,6 +169,7 @@ jobs:
             firmware/core/pressure_trend.c firmware/core/ppg_respiratory_rate.c \
             firmware/core/ppg_baseline_rr.c firmware/core/skin_thermal.c \
             firmware/shrikefi/sos.c firmware/shrikefi/location.c firmware/shrikefi/web_status.c \
+            firmware/shrikefi/skin_calib.c \
             -lm -o test_engine
           ./test_engine
           gcc -Wall -Wextra -Werror -pedantic -std=c11 \
@@ -188,8 +194,34 @@ jobs:
             firmware/core/ppg_sqi.c firmware/core/ppg_respiratory_rate.c \
             firmware/core/ppg_baseline_rr.c firmware/core/skin_thermal.c \
             firmware/core/pressure_trend.c firmware/shrikefi/location.c firmware/shrikefi/sos.c firmware/shrikefi/web_status.c \
+            firmware/shrikefi/skin_calib.c \
             -lm -o shrikefi_host
           ./shrikefi_host
+
+      - name: Run orphaned unit tests (TMP117, skin calibration, PM2.5, control PIN)
+        run: |
+          gcc -Wall -Wextra -Werror -pedantic -std=c11 \
+            -Ifirmware/core -Ifirmware/shrikefi \
+            firmware/shrikefi/test_tmp117.c firmware/shrikefi/tmp117.c firmware/shrikefi/esp32_i2c_hal.c \
+            firmware/core/clinical_vitals_engine.c -lm -o test_tmp117
+          ./test_tmp117
+          gcc -Wall -Wextra -Werror -pedantic -std=c11 \
+            -Ifirmware/shrikefi \
+            firmware/shrikefi/test_skin_calib.c firmware/shrikefi/skin_calib.c -lm -o test_skin_calib
+          ./test_skin_calib
+          gcc -Wall -Wextra -Werror -pedantic -std=c11 \
+            -Ifirmware/core \
+            firmware/shrikefi/test_pm25_aqi_avg.c firmware/core/pm25_aqi_avg.c -lm -o test_pm25_aqi_avg
+          ./test_pm25_aqi_avg
+          gcc -Wall -Wextra -Werror -pedantic -std=c11 \
+            -Ifirmware/shrikefi -Ifirmware/core \
+            firmware/shrikefi/test_control_pin.c firmware/shrikefi/web_status.c firmware/shrikefi/location.c \
+            firmware/shrikefi/sos.c firmware/shrikefi/skin_calib.c -lm -o test_control_pin
+          ./test_control_pin
+          gcc -Wall -Wextra -Werror -pedantic -std=c11 \
+            -Ifirmware/core \
+            firmware/core/test_pm25_correction.c firmware/core/pm25_correction.c -lm -o test_pm25_correction
+          ./test_pm25_correction
           gcc -Wall -Wextra -Ifirmware/core -Ifirmware/zynq -o compare_harness \
             firmware/zynq/compare_harness.c firmware/core/hrv_analysis.c \
             firmware/core/spo2_engine.c firmware/core/disaster_risk_engine.c \
@@ -282,3 +314,26 @@ jobs:
             echo "::warning::Committed model weights differ from a fresh training run on this runner (numpy/platform drift). Review before assuming the shipped model matches the script."
             git diff --stat -- firmware/core/nn_risk_model_int8.c.inc firmware/core/nn_risk_model_trained.c.inc
           fi
+
+  esp-idf-build:
+    name: Build ESP-IDF firmware (ShrikeFi)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install ESP-IDF dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyserial
+      - name: Install ESP-IDF v5.5.5 toolchain
+        run: |
+          git clone --recursive https://github.com/espressif/esp-idf.git /opt/esp-idf --branch v5.5.5
+          /opt/esp-idf/install.sh esp32 esp32s3 esp32c3
+      - name: Build ShrikeFi firmware
+        run: |
+          . /opt/esp-idf/export.sh
+          cd firmware/shrikefi
+          idf.py build

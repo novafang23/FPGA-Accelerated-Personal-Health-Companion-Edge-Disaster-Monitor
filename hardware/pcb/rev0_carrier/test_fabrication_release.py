@@ -92,6 +92,23 @@ class TestManufacturingVerificationSuite(unittest.TestCase):
     def test_stage_8_bom_and_cpl_parity(self):
         verify_bom_and_cpl()
 
+    def test_manufacturing_checklist_exists_and_synced(self):
+        hw_doc = REPO_ROOT / "hardware" / "pcb" / "rev0_carrier" / "fabrication_release" / "MANUFACTURING_CHECKLIST.md"
+        valor_doc = REPO_ROOT / "VALOR" / "fabrication_release" / "MANUFACTURING_CHECKLIST.md"
+        self.assertTrue(hw_doc.exists())
+        self.assertTrue(valor_doc.exists())
+        self.assertEqual(hw_doc.read_bytes(), valor_doc.read_bytes())
+        text = hw_doc.read_text(encoding="utf-8")
+        for token in (
+            "VALOR-Rev0-Carrier-Gerbers.zip",
+            "VALOR-Rev0-Carrier-BOM.csv",
+            "VALOR-Rev0-Carrier-CPL.csv",
+            "VALOR-Rev0-Carrier-IPCD356.d356",
+            "90.00 mm x 60.00 mm",
+            "C96150",
+        ):
+            self.assertIn(token, text)
+
 
 if __name__ == "__main__":
     unittest.main()

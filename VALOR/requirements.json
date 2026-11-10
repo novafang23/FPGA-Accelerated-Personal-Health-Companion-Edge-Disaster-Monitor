@@ -1,0 +1,249 @@
+{
+  "schema": "heypcb.requirements.v1",
+  "goal": "VALOR Rev 0 passive USB-powered carrier for Vicharak Shrike-fi, exact supplied header mapping; external OLED SSD1306, BME280, MPU6050, MAX30101/TMP117 pod, PMS5003 and GNSS connectors; buzzer and SOS button",
+  "power": "Powered ONLY by Shrike-fi onboard USB-C: its 3V3 header feeds 3.3V peripherals and its 5V header feeds PMS5003. NO battery, charger, LDO, boost, or additional USB-C port on carrier.",
+  "mcu": "none: external purchased Shrike-fi ESP32-S3/FPGA dev board plugged into two female sockets",
+  "interfaces": [
+    "2.4 GHz Wi-Fi 802.11b/g/n",
+    "BME280 0x76 4-pin I2C module header",
+    "Bluetooth LE 5.0",
+    "Display",
+    "Dual USB-C",
+    "GPIO header",
+    "J2 JST-SH 4-pin I2C MAX30101/TMP117 pod",
+    "J3 JST-GH 8-pin PMS5003",
+    "J4 4-pin GNSS UART header",
+    "MPU6050 0x68 4-pin I2C module header",
+    "Native USB full-speed",
+    "PMOD",
+    "Qwiic: SDA GPIO7, SCL GPIO6",
+    "SPI",
+    "SSD1306 OLED 4-pin I2C module header",
+    "Two 19-pin connections required",
+    "Two 1x19 Shrike-fi female sockets, 2.54mm pin pitch, guessed row spacing 22.86mm",
+    "UART0",
+    "USB-C is ON the purchased Shrike-fi only"
+  ],
+  "actuators": [
+    "Piezo buzzer switched by N-FET with 1k gate resistor and flyback diode"
+  ],
+  "sensors": [
+    "6mm SOS tactile button, 100nF debounce"
+  ],
+  "envelopeMm": {
+    "width": 90,
+    "height": 60
+  },
+  "boardShape": null,
+  "shapeNamed": null,
+  "droneClass": null,
+  "rotorsNamed": null,
+  "envelopeSource": "the user wrote \"ke-fi dev board (ESP32-S3 + FPGA). Max board 90 x 60 mm, 4 x M2.5 holes. Deliver schematic, layout,\"",
+  "sizeGoal": null,
+  "containmentMm": null,
+  "mountingPatternMm": null,
+  "layers": 2,
+  "fab": "jlcpcb",
+  "hdi": null,
+  "fabPresetState": {
+    "seeded": "jlcpcb_2layer",
+    "board": "written",
+    "conflictReported": "jlcpcb_2layer"
+  },
+  "boardType": "rigid",
+  "flex": null,
+  "budgetUsd": null,
+  "quantity": null,
+  "notes": "User now explicitly requests ground planes on EVERY copper layer with stitching. This overrides all older no-pour instructions/settings. Preserve pod no-pour area and antenna copper exclusion. User also now requests a carrier USB-C port and tactile sensor inputs; USB-C power role and tactile interface require clarification because the original brief required power ONLY through Shrike-fi USB-C and forbade an additional carrier power input.",
+  "notesParts": [
+    {
+      "by": "eb484d6e-8bde-4dcd-84d2-a7f4cafc2dbd",
+      "text": "User now explicitly requests ground planes on EVERY copper layer with stitching. This overrides all older no-pour instructions/settings. Preserve pod no-pour area and antenna copper exclusion. User also now requests a carrier USB-C port and tactile sensor inputs; USB-C power role and tactile interface require clarification because the original brief required power ONLY through Shrike-fi USB-C and forbade an additional carrier power input."
+    }
+  ],
+  "confirmed": true,
+  "layoutRequested": true,
+  "pourRequested": true,
+  "pourRefused": false,
+  "copperDiscardApproved": false,
+  "boardKind": null,
+  "artworkReference": null,
+  "referenceProduct": null,
+  "derivedFields": {
+    "layers": "the user asked for 2 copper layers in the chat"
+  },
+  "pictureLayout": null,
+  "look": null,
+  "sourceParts": null,
+  "briefChecklist": {
+    "items": [
+      {
+        "kind": "wireless_module",
+        "count": 1,
+        "onBoard": false,
+        "label": "Shrike-fi development board",
+        "said": "Shrike-fi dev board (ESP32-S3 + FPGA)",
+        "parts": [
+          "Shrike-fi",
+          "ESP32-S3"
+        ]
+      },
+      {
+        "kind": "connector",
+        "count": 1,
+        "onBoard": true,
+        "label": "Four-pin GNSS header",
+        "said": "J4: 4-pin header for GNSS",
+        "parts": []
+      },
+      {
+        "kind": "mounting_holes",
+        "count": 4,
+        "onBoard": true,
+        "label": "M2.5 mounting holes",
+        "said": "4 x M2.5 holes",
+        "parts": []
+      },
+      {
+        "kind": "display",
+        "count": 1,
+        "onBoard": false,
+        "label": "OLED display",
+        "said": "OLED SSD1306",
+        "parts": [
+          "SSD1306"
+        ]
+      },
+      {
+        "kind": "barometer",
+        "count": 1,
+        "onBoard": false,
+        "label": "BME280 environmental sensor",
+        "said": "BME280 (0x76)",
+        "parts": [
+          "BME280"
+        ]
+      },
+      {
+        "kind": "imu",
+        "count": 1,
+        "onBoard": false,
+        "label": "MPU6050 inertial sensor",
+        "said": "MPU6050 (0x68)",
+        "parts": [
+          "MPU6050"
+        ]
+      },
+      {
+        "kind": "sensor_connector",
+        "count": 1,
+        "onBoard": true,
+        "label": "Eight-pin JST-GH sensor connector",
+        "said": "J3: 8-pin JST-GH 1.25 mm for PMS5003",
+        "parts": []
+      },
+      {
+        "kind": "light_sensor",
+        "count": 1,
+        "onBoard": false,
+        "label": "MAX30101 pod sensor",
+        "said": "MAX30101 + TMP117 pod board",
+        "parts": [
+          "MAX30101"
+        ]
+      },
+      {
+        "kind": "temperature_sensor",
+        "count": 1,
+        "onBoard": false,
+        "label": "TMP117 pod temperature sensor",
+        "said": "MAX30101 + TMP117 pod board",
+        "parts": [
+          "TMP117"
+        ]
+      },
+      {
+        "kind": "buzzer",
+        "count": 1,
+        "onBoard": true,
+        "label": "Piezo buzzer",
+        "said": "Buzzer: GPIO -> 1k -> N-FET -> piezo with flyback diode.",
+        "parts": []
+      },
+      {
+        "kind": "buttons",
+        "count": 1,
+        "onBoard": true,
+        "label": "6 mm SOS tactile button",
+        "said": "SOS: 6 mm tactile to GND with 100 nF.",
+        "parts": []
+      },
+      {
+        "kind": "gas_sensor",
+        "count": 1,
+        "onBoard": false,
+        "label": "PMS5003 particulate sensor",
+        "said": "for PMS5003",
+        "parts": [
+          "PMS5003"
+        ]
+      },
+      {
+        "kind": "gnss",
+        "count": 1,
+        "onBoard": false,
+        "label": "GNSS module",
+        "said": "J4: 4-pin header for GNSS",
+        "parts": []
+      },
+      {
+        "kind": "usb_connector",
+        "count": 1,
+        "onBoard": true,
+        "label": "USB-C port",
+        "said": "USB-C port",
+        "parts": []
+      },
+      {
+        "kind": "tactile_sensors",
+        "count": 1,
+        "onBoard": true,
+        "label": "Tactile sensor inputs",
+        "said": "tactile sensor inputs",
+        "parts": []
+      }
+    ],
+    "read": [
+      "7acf620dee8467eb",
+      "91e5d067dfd4b2c4",
+      "7c6dc93472aa39aa",
+      "e31e164ed55a2340",
+      "17c7f1444b5e362c"
+    ],
+    "offBoard": [
+      {
+        "part": "Shrike-fi",
+        "why": "external"
+      },
+      {
+        "part": "ESP32-S3",
+        "why": "external"
+      },
+      {
+        "part": "MAX30101",
+        "why": "external"
+      },
+      {
+        "part": "TMP117",
+        "why": "external"
+      }
+    ],
+    "at": "2026-11-06T21:23:55.929Z"
+  },
+  "statedCurrents": [],
+  "inputVoltage": null,
+  "askedFields": [],
+  "declinedFields": [],
+  "questionCount": 0,
+  "updatedAt": "2026-11-06T21:23:55.962806+00:00"
+}

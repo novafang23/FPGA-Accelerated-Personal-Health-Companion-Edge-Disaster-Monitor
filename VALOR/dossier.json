@@ -1,0 +1,299 @@
+{
+  "schema": "heypcb.dossier.v1",
+  "product": {
+    "name": "Vicharak Shrike-fi on Passive VALOR Rev 0 carrier",
+    "vendor": "Vicharak",
+    "url": "https://github.com/vicharak-in/shrike",
+    "category": "ESP32-S3 FPGA module on passive carrier",
+    "summary": "Shrike-fi is used intact on a proposed passive carrier limited to 90 \u00d7 60 mm. Module electronics recreation is out of scope; header mapping and mating geometry remain unverified.",
+    "dimensionsMm": {
+      "width": null,
+      "height": null,
+      "depth": null
+    },
+    "massG": null,
+    "priceUsd": null,
+    "fccId": ""
+  },
+  "evidence": [
+    {
+      "claim": "Repository lists hardware and a commit adding Shrike-fi schematics; file contents, formats and hardware licence were not supplied.",
+      "kind": "vendor",
+      "sourceUrl": "https://github.com/vicharak-in/shrike",
+      "confidence": "high"
+    },
+    {
+      "claim": "ESP32-S3 communicates with a Renesas FPGA over SPI and configures it at startup. Wi-Fi and Bluetooth are supported.",
+      "kind": "vendor",
+      "sourceUrl": "https://blog.vicharak.in/esp32-meets-fpga-understanding-shrikefi/",
+      "confidence": "high"
+    },
+    {
+      "claim": "Reseller lists 72 \u00d7 30 \u00d7 19 mm, dual USB-C, PMOD, Qwiic and SLG47910V. Official dimensions are not verified.",
+      "kind": "press",
+      "sourceUrl": "https://robu.in/product/vicharak-shrikefi-esp32-s3-fpga-development-board/",
+      "confidence": "medium"
+    },
+    {
+      "claim": "Zephyr identifies ESP32-S3FN8, SLG47910, CH9102 USB-UART, native full-speed USB, reset/boot buttons, Qwiic SDA GPIO7 and SCL GPIO6.",
+      "kind": "press",
+      "sourceUrl": "https://docs.zephyrproject.org/latest/boards/vicharak/shrike_fi/doc/index.html",
+      "confidence": "high"
+    },
+    {
+      "claim": "Zephyr specifies 2.4 GHz Wi-Fi 802.11b/g/n and Bluetooth LE 5.0.",
+      "kind": "press",
+      "sourceUrl": "https://docs.zephyrproject.org/latest/boards/vicharak/shrike_fi/doc/index.html",
+      "confidence": "high"
+    },
+    {
+      "claim": "Vendor index distinguishes Shrike-fi from RP2040 and RP2350 variants. Linked hardware and pinout contents were not supplied.",
+      "kind": "vendor",
+      "sourceUrl": "https://vicharak-in.github.io/shrike/",
+      "confidence": "high"
+    },
+    {
+      "claim": "Carrier must be at most 90 \u00d7 60 mm with two 19-pin connections. User mapping takes precedence unless unsafe, but no mapping was supplied.",
+      "kind": "user",
+      "sourceUrl": "",
+      "confidence": "high"
+    },
+    {
+      "claim": "Report proposes one passive 2-layer rigid FR-4 carrier with two female sockets, subject to verified header compatibility.",
+      "kind": "inference",
+      "sourceUrl": "",
+      "confidence": "medium"
+    },
+    {
+      "claim": "Report recommends initial power through one module USB connection with carrier power injection disconnected; safe power combinations remain unverified.",
+      "kind": "inference",
+      "sourceUrl": "",
+      "confidence": "medium"
+    },
+    {
+      "claim": "Supplied evidence does not establish header maps, mating geometry, antenna location, electrical limits or fabrication-ready carrier files.",
+      "kind": "inference",
+      "sourceUrl": "",
+      "confidence": "high"
+    }
+  ],
+  "subsystems": [
+    {
+      "name": "Module attachment",
+      "function": "Mount the intact module on the passive carrier.",
+      "interfaces": [
+        "Two 19-pin connections required"
+      ],
+      "candidateParts": [],
+      "evidence": [
+        6,
+        7,
+        9
+      ],
+      "required": false
+    },
+    {
+      "name": "MCU",
+      "function": "Existing module MCU; configures the FPGA at startup.",
+      "interfaces": [
+        "SPI",
+        "UART0",
+        "USB full-speed"
+      ],
+      "candidateParts": [
+        {
+          "mpn": "ESP32-S3FN8",
+          "role": "Existing module MCU",
+          "lcscId": "",
+          "manufacturer": "",
+          "evidence": [
+            3
+          ],
+          "confidence": "high",
+          "substitute": false
+        }
+      ],
+      "evidence": [
+        1,
+        3
+      ],
+      "required": false
+    },
+    {
+      "name": "FPGA",
+      "function": "Existing module FPGA; leave entirely on the module.",
+      "interfaces": [
+        "SPI"
+      ],
+      "candidateParts": [
+        {
+          "mpn": "SLG47910V",
+          "role": "Reseller-identified module FPGA",
+          "lcscId": "",
+          "manufacturer": "Renesas",
+          "evidence": [
+            1,
+            2
+          ],
+          "confidence": "medium",
+          "substitute": false
+        },
+        {
+          "mpn": "SLG47910",
+          "role": "Zephyr-identified module FPGA",
+          "lcscId": "",
+          "manufacturer": "Renesas",
+          "evidence": [
+            1,
+            3
+          ],
+          "confidence": "high",
+          "substitute": false
+        }
+      ],
+      "evidence": [
+        1,
+        2,
+        3
+      ],
+      "required": false
+    },
+    {
+      "name": "MCU\u2013FPGA link",
+      "function": "SPI communication and startup bitstream loading.",
+      "interfaces": [
+        "SPI"
+      ],
+      "candidateParts": [],
+      "evidence": [
+        1
+      ],
+      "required": false
+    },
+    {
+      "name": "USB-UART",
+      "function": "Module UART0 USB connection.",
+      "interfaces": [
+        "USB",
+        "UART0"
+      ],
+      "candidateParts": [
+        {
+          "mpn": "CH9102",
+          "role": "Existing module USB-UART bridge",
+          "lcscId": "",
+          "manufacturer": "",
+          "evidence": [
+            3
+          ],
+          "confidence": "high",
+          "substitute": false
+        }
+      ],
+      "evidence": [
+        3
+      ],
+      "required": false
+    },
+    {
+      "name": "External interfaces",
+      "function": "Module peripheral connections; physical header positions are unverified.",
+      "interfaces": [
+        "Qwiic: SDA GPIO7, SCL GPIO6",
+        "PMOD",
+        "Native USB full-speed",
+        "Dual USB-C"
+      ],
+      "candidateParts": [],
+      "evidence": [
+        2,
+        3,
+        9
+      ],
+      "required": false
+    }
+  ],
+  "radios": [
+    "2.4 GHz Wi-Fi 802.11b/g/n",
+    "Bluetooth LE 5.0"
+  ],
+  "power": {
+    "batteryMah": null,
+    "batteryChemistry": "",
+    "charging": "",
+    "rails": [],
+    "statedLife": "",
+    "supplyMa": null
+  },
+  "mechanical": {
+    "formFactor": "Intact development module on proposed socketed passive carrier",
+    "materials": [
+      "Rigid FR-4 proposed for carrier"
+    ],
+    "movingParts": [],
+    "controls": [
+      "Module reset button",
+      "Module boot button"
+    ],
+    "attachments": [
+      "Two 1\u00d719 female sockets proposed; compatibility unverified"
+    ],
+    "sealing": "",
+    "notes": "Carrier limit: 90 \u00d7 60 mm. Reseller module dimensions: 72 \u00d7 30 \u00d7 19 mm, not officially verified. Header pitch, row spacing, mating height, USB orientation and antenna keepout are unknown. Assembled fit is unverified."
+  },
+  "boardEstimate": {
+    "layers": 2,
+    "technology": "Proposed passive rigid PCB; no HDI, microvias, BGA assembly or flexes anticipated.",
+    "hardestParts": [
+      "Verify both complete 19-pin maps and viewing convention",
+      "Establish socket pitch, row spacing and mating height",
+      "Verify power limits and USB backfeed protection",
+      "Resolve USB access and antenna keepout"
+    ],
+    "complexityTier": "hobby-2layer",
+    "boardCount": 1
+  },
+  "designFiles": {
+    "available": false,
+    "url": "https://github.com/vicharak-in/shrike",
+    "format": "",
+    "licence": ""
+  },
+  "gaps": [
+    {
+      "what": "Revision-specific official mechanical drawing",
+      "whyItMatters": "Defines outline, header spacing, USB access and antenna placement.",
+      "question": "Can you provide the revision-matched official mechanical drawing?",
+      "unlocksTier": 2
+    },
+    {
+      "what": "Complete maps for both 19-pin headers",
+      "whyItMatters": "Prevents mirrored wiring and power-to-signal shorts.",
+      "question": "Can you provide both complete header maps with numbering and viewing convention?",
+      "unlocksTier": 2
+    },
+    {
+      "what": "User's intended VALOR mapping",
+      "whyItMatters": "Required to apply mapping precedence and check unsafe connections.",
+      "question": "Can you provide your intended VALOR mapping for both headers?",
+      "unlocksTier": 2
+    },
+    {
+      "what": "Power schematic and electrical ratings",
+      "whyItMatters": "Establishes rail identities, current budget, GPIO limits and USB backfeed risk.",
+      "question": "Can you provide the revision-matched schematic and electrical power limits?",
+      "unlocksTier": 2
+    },
+    {
+      "what": "Assembly heights and antenna keepout",
+      "whyItMatters": "Prevents mechanical interference and RF degradation.",
+      "question": "Can you provide verified mating heights, protrusions and antenna keepout dimensions?",
+      "unlocksTier": 2
+    }
+  ],
+  "fidelityTier": 0,
+  "userIntent": "",
+  "researchedAt": "2026-11-06T21:05:04.161590+00:00",
+  "provider": "",
+  "savedAt": "2026-11-06T21:05:04.161614+00:00"
+}
