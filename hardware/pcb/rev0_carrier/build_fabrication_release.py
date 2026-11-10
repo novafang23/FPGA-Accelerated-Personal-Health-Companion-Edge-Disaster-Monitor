@@ -196,8 +196,13 @@ def build_release(repo_root: Path = REPO_ROOT) -> dict[str, Path]:
         "-o", str(outputs["ipcd356"]),
         str(pcb_path),
     ])
+    outputs["step"].unlink(missing_ok=True)
+    for d in (hw_rel, valor_rel):
+        for tmp_step in d.glob("*tempfile*"):
+            tmp_step.unlink(missing_ok=True)
     _run_cmd([
         str(kicad_cli), "pcb", "export", "step",
+        "--force",
         "--subst-models",
         "-o", str(outputs["step"]),
         str(pcb_path),
@@ -215,9 +220,15 @@ def build_release(repo_root: Path = REPO_ROOT) -> dict[str, Path]:
     ])
 
     # 5. Mirror all fabrication_release files byte-for-byte to VALOR/fabrication_release/
+    for d in (hw_rel, valor_rel):
+        for tmp_step in d.glob("*tempfile*"):
+            tmp_step.unlink(missing_ok=True)
     for item in hw_rel.iterdir():
         if item.is_file():
             shutil.copy2(item, valor_rel / item.name)
+    for item in list(valor_rel.iterdir()):
+        if item.is_file() and not (hw_rel / item.name).exists():
+            item.unlink(missing_ok=True)
 
     return outputs
 

@@ -4,9 +4,13 @@ Unit tests for VALOR Rev 0 Carrier Fabrication & PCBA Release Builder.
 """
 
 import csv
+import sys
 import unittest
 import zipfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from build_fabrication_release import build_release, REPO_ROOT
 from verify_manufacturing_release import (
     verify_firmware_pinmap_contract,
