@@ -8,6 +8,15 @@ import unittest
 import zipfile
 from pathlib import Path
 from build_fabrication_release import build_release, REPO_ROOT
+from verify_manufacturing_release import (
+    verify_firmware_pinmap_contract,
+    verify_polarized_and_active_components,
+    verify_dfm_capabilities,
+    verify_gerber_and_drill_archive,
+    verify_ipcd356_and_step,
+    verify_bom_and_cpl,
+    run_all_manufacturing_checks,
+)
 
 
 class TestFabricationReleaseBuilder(unittest.TestCase):
@@ -62,6 +71,26 @@ class TestFabricationReleaseBuilder(unittest.TestCase):
             self.assertEqual(set(zf.namelist()), expected_zip_members)
         self.assertTrue(self.outputs["ipcd356"].stat().st_size > 5000)
         self.assertTrue(self.outputs["step"].stat().st_size > 10000)
+
+
+class TestManufacturingVerificationSuite(unittest.TestCase):
+    def test_stage_3_firmware_pinmap_contract(self):
+        verify_firmware_pinmap_contract()
+
+    def test_stage_4_polarized_and_active_components(self):
+        verify_polarized_and_active_components()
+
+    def test_stage_5_dfm_capabilities(self):
+        verify_dfm_capabilities()
+
+    def test_stage_6_gerber_and_drill_archive(self):
+        verify_gerber_and_drill_archive()
+
+    def test_stage_7_ipcd356_and_step(self):
+        verify_ipcd356_and_step()
+
+    def test_stage_8_bom_and_cpl_parity(self):
+        verify_bom_and_cpl()
 
 
 if __name__ == "__main__":
