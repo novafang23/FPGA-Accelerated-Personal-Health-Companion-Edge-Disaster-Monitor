@@ -92,3 +92,25 @@
 - [ ] **3. I2C Pull-Up Resistance Check:** Measure resistance between `JA.5` (`I2C_SDA`) and `JA.2` (`3V3`), and between `JA.6` (`I2C_SCL`) and `JA.2` (`3V3`). Both must read **`3.3 kΩ ± 5%`** (`R1`, `R2`).
 - [ ] **4. Buzzer Flyback & Bleed Check:** Measure resistance across `BZ1.1` (`5V`) and `BZ1.2` (`BUZZER_SWITCH`). Must read **`~2.2 kΩ`** (`R6`) in reverse diode polarity and `~0.6 V` forward drop (`D1`) in diode mode.
 - [ ] **5. M2.5 Standoff Clearance Check:** Fasten four M2.5 screws at `H1`..`H4` and verify `OL` (infinite resistance) between each screw head and `5V`, `3V3`, and `GND`.
+
+---
+
+## 7. Power-On Automated Self-Test (`selftest`)
+
+Once the continuity checks in §6 pass, seat the Vicharak Shrike-fi board into `JA` and `JB`, plug in all peripheral modules (`J2`–`J7`), connect the USB-C cable, and run the built-in automated hardware bring-up command over the 115200-baud serial console (`idf.py -p COM4 monitor`):
+
+```text
+selftest
+```
+
+The `selftest` command executes `bringup_evaluate()` and verifies every carrier connector in one pass:
+- **I²C Bus Scan (`GPIO1` SDA / `GPIO2` SCL):**
+  - `0x3C` — SSD1306 OLED Display (`J5`) **[Required: `PASS OLED (J5)`]**
+  - `0x57` — MAX30102 Pulse Oximeter (`J2`) **[Required: `PASS MAX30102 (J2)`]**
+  - `0x68` — MPU6050 6-Axis IMU (`J7`) **[Required: `PASS MPU6050 (J7)`]**
+  - `0x76` — BME280 Environmental Sensor (`J6`) **[Required: `PASS BME280 (J6)`]**
+  - `0x48` — TMP117 Clinical Skin Probe (`J2`) **[Optional: reports `PASS TMP117 (J2)` or `ABSENT TMP117 (J2)` without failing the board]**
+- **UART1 Particulate Sensor (`J3` PMS5003, `GPIO14` RX):** Verifies `pms_frames >= 1` within 10 s (**`PASS PMS5003 (J3)`**).
+- **UART2 GNSS Receiver (`J4` L89HS / NEO-M8N, `GPIO16` RX / `GPIO17` TX):** Verifies `nmea_sentences >= 1` within 10 s (**`PASS GNSS (J4)`**).
+- **SOS Tactile Pushbutton (`SW1`, `GPIO5`):** Verifies the line is idle-high (`R5` `10k` pull-up) and detects an active-low press during the 5 s operator prompt window (**`PASS SOS (SW1)`**).
+- **Active 5V Piezo Buzzer (`BZ1` / `Q1` / `D1` / `R6`, `GPIO4`):** Chirps the buzzer for `200 ms` for audible confirmation and prints the final verdict **`SELFTEST PASS`** (or **`SELFTEST FAIL`** if any required peripheral is missing).
