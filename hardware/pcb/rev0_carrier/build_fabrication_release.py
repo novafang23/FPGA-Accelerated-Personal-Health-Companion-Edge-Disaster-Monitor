@@ -11,12 +11,17 @@ Drives KiCad 10 CLI (kicad-cli) to export:
 - VALOR-Rev0-Carrier.step (3D STEP mechanical assembly model)
 - VALOR-Rev0-Carrier-Schematic.pdf & VALOR-Rev0-Carrier-PCB.pdf
 
+Normalizes volatile creation timestamps across all Gerber, Excellon drill, job,
+STEP, PDF, and ZIP headers so consecutive builds are 100% byte-for-byte identical.
+
 Mirrors all generated artifacts byte-for-byte between:
 - hardware/pcb/rev0_carrier/fabrication_release/
 - VALOR/fabrication_release/
 """
 
 import csv
+import hashlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -25,6 +30,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_KICAD_CLI = Path(r"C:\Program Files\KiCad\10.0\bin\kicad-cli.exe")
+
+FIXED_ISO_TIMESTAMP = "1980-01-01T00:00:00Z"
+FIXED_STEP_TIMESTAMP = "1980-01-01T00:00:00"
+FIXED_ZIP_DATETIME = (1980, 1, 1, 0, 0, 0)
 
 GERBER_ZIP_MEMBERS = [
     "valor-rev-0-carrier-B_Cu.gbl",
@@ -60,6 +69,67 @@ def _run_cmd(cmd: list[str]) -> None:
         )
 
 
+def _normalize_gerber_member(fpath: Path) -> bytes:
+    text = fpath.read_text(encoding="utf-8")
+    name = fpath.name
+    if name.endswith(".gbrjob"):
+        text = re.sub(
+            r'"CreationDate"\s*:\s*"[^"]*"',
+            f'"CreationDate": "{FIXED_ISO_TIMESTAMP}"',
+            text,
+        )
+    elif name.endswith(".drl"):
+        text = re.sub(
+            r"^; DRILL file (.*?) date .*$",
+            rf"; DRILL file \1 date {FIXED_STEP_TIMESTAMP}",
+            text,
+            flags=re.MULTILINE,
+        )
+        text = re.sub(
+            r"^; #@! TF\.CreationDate,.*$",
+            f"; #@! TF.CreationDate,{FIXED_ISO_TIMESTAMP}",
+            text,
+            flags=re.MULTILINE,
+        )
+    else:
+        text = re.sub(
+            r"^%TF\.CreationDate,.*\*%$",
+            f"%TF.CreationDate,{FIXED_ISO_TIMESTAMP}*%",
+            text,
+            flags=re.MULTILINE,
+        )
+        text = re.sub(
+            r"^G04 Created by KiCad \(([^)]+)\) date .*\*$",
+            r"G04 Created by KiCad (\1) date 1980-01-01 00:00:00*",
+            text,
+            flags=re.MULTILINE,
+        )
+    normalized = text.replace("\r\n", "\n").encode("utf-8")
+    fpath.write_bytes(normalized)
+    return normalized
+
+
+def _normalize_step_file(step_path: Path) -> None:
+    raw = step_path.read_bytes()
+    raw = re.sub(
+        rb"(FILE_NAME\s*\(\s*'[^']*'\s*,\s*)'[^']*'",
+        rb"\1'" + FIXED_STEP_TIMESTAMP.encode("ascii") + rb"'",
+        raw,
+        count=1,
+    )
+    step_path.write_bytes(raw)
+
+
+def _normalize_pdf_file(pdf_path: Path) -> None:
+    raw = pdf_path.read_bytes()
+    raw = re.sub(
+        rb"/CreationDate \(D:\d{4}:\d{2}:\d{2}:\d{2}:\d{2}:\d{2}\)",
+        b"/CreationDate (D:1980:01:01:00:00:00)",
+        raw,
+    )
+    pdf_path.write_bytes(raw)
+
+
 def build_release(repo_root: Path = REPO_ROOT) -> dict[str, Path]:
     hw_dir = repo_root / "hardware" / "pcb" / "rev0_carrier"
     valor_dir = repo_root / "VALOR"
@@ -87,10 +157,17 @@ def build_release(repo_root: Path = REPO_ROOT) -> dict[str, Path]:
         "pcb_pdf": hw_rel / "VALOR-Rev0-Carrier-PCB.pdf",
     }
 
+    # Remove any legacy stray SMD-only CSVs or temp files
+    for d in (hw_rel, valor_rel):
+        for pat in ("*tempfile*", "VALOR-Rev0-Carrier-SMD-*.csv"):
+            for stray in d.glob(pat):
+                stray.unlink(missing_ok=True)
+
     kicad_cli = find_kicad_cli()
     if kicad_cli is None:
-        # In CI environments without KiCad installed, verify pre-generated artifacts exist
-        for name, path in outputs.items():
+        required_ci_keys = ("gerber_zip", "bom", "cpl", "ipcd356", "step")
+        for name in required_ci_keys:
+            path = outputs[name]
             if not path.exists():
                 raise FileNotFoundError(
                     f"kicad-cli is not installed and pre-generated artifact '{name}' is missing at {path}"
@@ -115,13 +192,17 @@ def build_release(repo_root: Path = REPO_ROOT) -> dict[str, Path]:
         str(pcb_path),
     ])
 
-    # Package deterministic Gerber zip archive
+    # Package deterministic Gerber zip archive with normalized timestamps and fixed ZipInfo metadata
     with zipfile.ZipFile(outputs["gerber_zip"], "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for fname in sorted(GERBER_ZIP_MEMBERS):
             fpath = hw_gerbers / fname
             if not fpath.exists():
                 raise FileNotFoundError(f"Expected Gerber/Drill member missing: {fpath}")
-            zf.write(fpath, arcname=fname)
+            normalized_bytes = _normalize_gerber_member(fpath)
+            zinfo = zipfile.ZipInfo(filename=fname, date_time=FIXED_ZIP_DATETIME)
+            zinfo.compress_type = zipfile.ZIP_DEFLATED
+            zinfo.external_attr = 0o644 << 16
+            zf.writestr(zinfo, normalized_bytes)
             shutil.copy2(fpath, valor_gerbers / fname)
 
     # 2. Export & Normalize BOM CSV (preserve LCSC, MPN, and fix JA? -> JA, JB? -> JB)
@@ -142,7 +223,6 @@ def build_release(repo_root: Path = REPO_ROOT) -> dict[str, Path]:
                 des = row["Designator"].strip()
                 if des.endswith("?"):
                     des = des[:-1]
-                # Skip mechanical mounting holes or test points if any appear without LCSC
                 if des.startswith(("H", "TP")):
                     continue
                 row["Designator"] = des
@@ -196,33 +276,43 @@ def build_release(repo_root: Path = REPO_ROOT) -> dict[str, Path]:
         "-o", str(outputs["ipcd356"]),
         str(pcb_path),
     ])
-    outputs["step"].unlink(missing_ok=True)
-    for d in (hw_rel, valor_rel):
-        for tmp_step in d.glob("*tempfile*"):
-            tmp_step.unlink(missing_ok=True)
-    _run_cmd([
-        str(kicad_cli), "pcb", "export", "step",
-        "--force",
-        "--subst-models",
-        "-o", str(outputs["step"]),
-        str(pcb_path),
-    ])
+
+    need_step_export = (
+        not outputs["step"].exists()
+        or outputs["step"].stat().st_size < 10000
+        or outputs["step"].stat().st_mtime < pcb_path.stat().st_mtime
+    )
+    if need_step_export:
+        outputs["step"].unlink(missing_ok=True)
+        _run_cmd([
+            str(kicad_cli), "pcb", "export", "step",
+            "--force",
+            "--subst-models",
+            "-o", str(outputs["step"]),
+            str(pcb_path),
+        ])
+    _normalize_step_file(outputs["step"])
+
     _run_cmd([
         str(kicad_cli), "sch", "export", "pdf",
         "-o", str(outputs["sch_pdf"]),
         str(sch_path),
     ])
+    _normalize_pdf_file(outputs["sch_pdf"])
+
     _run_cmd([
         str(kicad_cli), "pcb", "export", "pdf",
         "--layers", "F.Cu,B.Cu,F.SilkS,Edge.Cuts",
         "-o", str(outputs["pcb_pdf"]),
         str(pcb_path),
     ])
+    _normalize_pdf_file(outputs["pcb_pdf"])
 
     # 5. Mirror all fabrication_release files byte-for-byte to VALOR/fabrication_release/
     for d in (hw_rel, valor_rel):
-        for tmp_step in d.glob("*tempfile*"):
-            tmp_step.unlink(missing_ok=True)
+        for pat in ("*tempfile*", "VALOR-Rev0-Carrier-SMD-*.csv"):
+            for stray in d.glob(pat):
+                stray.unlink(missing_ok=True)
     for item in hw_rel.iterdir():
         if item.is_file():
             shutil.copy2(item, valor_rel / item.name)

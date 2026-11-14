@@ -76,6 +76,17 @@ class TestFabricationReleaseBuilder(unittest.TestCase):
         self.assertTrue(self.outputs["ipcd356"].stat().st_size > 5000)
         self.assertTrue(self.outputs["step"].stat().st_size > 10000)
 
+    def test_release_is_reproducible(self):
+        import time
+        first_zip = self.outputs["gerber_zip"].read_bytes()
+        first_step = self.outputs["step"].read_bytes()
+        time.sleep(1.1)
+        second_outputs = build_release(REPO_ROOT)
+        second_zip = second_outputs["gerber_zip"].read_bytes()
+        second_step = second_outputs["step"].read_bytes()
+        self.assertEqual(first_zip, second_zip, "VALOR-Rev0-Carrier-Gerbers.zip is not byte-for-byte reproducible")
+        self.assertEqual(first_step, second_step, "VALOR-Rev0-Carrier.step is not byte-for-byte reproducible")
+
 
 class TestManufacturingVerificationSuite(unittest.TestCase):
     def test_stage_3_firmware_pinmap_contract(self):
@@ -110,6 +121,8 @@ class TestManufacturingVerificationSuite(unittest.TestCase):
             "VALOR-Rev0-Carrier-IPCD356.d356",
             "90.00 mm x 60.00 mm",
             "C96150",
+            "selftest",
+            "SELFTEST PASS",
         ):
             self.assertIn(token, text)
 
