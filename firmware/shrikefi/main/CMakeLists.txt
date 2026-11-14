@@ -76,6 +76,8 @@ idf_component_register(
         # Barometric pressure trend -> storm advisory (T3.1). Pure arithmetic, so
         # the windowing and the least-squares fit are host-testable.
         "${CORE_DIR}/pressure_trend.c"
+        # FPGA crystal frequency estimator from (ibi_cycles, ibi_us) beat pairs.
+        "${CORE_DIR}/fpga_clock_est.c"
         # Emergency assist state machine (requirement 6). Deliberately free of
         # hardware and FreeRTOS so firmware/zynq/test_disaster_risk_engine.c can
         # exercise its timers on the host.
@@ -83,6 +85,8 @@ idf_component_register(
         # SoftAP + local status page (T1.3). The JSON formatter inside it is
         # ESP-free so the host test suite can check the wire format.
         "${SHRIKEFI_DIR}/web_status.c"
+        # Hardware bring-up self-test evaluator (host-testable + console command).
+        "${SHRIKEFI_DIR}/bringup.c"
         # Deployment location in NVS (T1.4). The sanitising and form decoding are
         # ESP-free so the host suite can check what actually gets stored.
         "${SHRIKEFI_DIR}/location.c"

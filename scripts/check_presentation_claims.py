@@ -154,6 +154,37 @@ def check_text_line(file_path, line_no, line, context_lines=None):
         if not has_sens:
             add_warning(file_path, line_no, "SENSITIVITY-HIDDEN", "Accuracy 94.11% cited without adjacent sensitivity 58.18%", clean)
 
+def check_project_context_latency(file_path, lines):
+    """Require PROJECT_CONTEXT.md section 7.1 ESP32-S3 latency to say 'not measured'
+    or quote a numeric latency paired with a YYYY-MM-DD measurement date."""
+    in_7_1 = False
+    found_row = None
+    for line_no, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if stripped.startswith("### 7.1"):
+            in_7_1 = True
+            continue
+        if in_7_1 and (stripped.startswith("### ") or stripped.startswith("## ") or stripped == "---"):
+            break
+        if in_7_1 and "esp32-s3 latency" in stripped.lower():
+            found_row = (line_no, stripped)
+            break
+
+    if not found_row:
+        add_violation(file_path, 1, "LATENCY-DATE",
+                      "docs/PROJECT_CONTEXT.md missing Section 7.1 ESP32-S3 latency row", "")
+        return
+
+    row_line, row = found_row
+    if "not measured" in row.lower():
+        return
+    has_latency = bool(re.search(r"\d+(?:\.\d+)?\s*(?:µs|us|ms|microseconds|milliseconds)\b", row, re.I))
+    has_date = bool(re.search(r"\b20\d{2}-\d{2}-\d{2}\b", row))
+    if not (has_latency and has_date):
+        add_violation(file_path, row_line, "LATENCY-DATE",
+                      "Section 7.1 ESP32-S3 latency must say 'not measured' or include a dated (YYYY-MM-DD) measurement",
+                      row)
+
 def check_markdown_file(file_path):
     try:
         with open(file_path, "r", encoding="utf-8", errors="replace") as f:
@@ -177,6 +208,8 @@ def check_markdown_file(file_path):
             ctx = lines[start_ctx:end_ctx]
 
             check_text_line(file_path, line_no, line_to_check, context_lines=ctx)
+        if file_path.replace("\\", "/").endswith("docs/PROJECT_CONTEXT.md"):
+            check_project_context_latency(file_path, lines)
     except Exception as e:
         add_violation(file_path, 0, "FILE-READ-ERROR", str(e), "")
 

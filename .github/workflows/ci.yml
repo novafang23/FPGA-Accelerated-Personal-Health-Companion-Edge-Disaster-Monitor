@@ -155,7 +155,7 @@ jobs:
             firmware/core/ppg_sqi.c firmware/core/disaster_risk_engine.c \
             firmware/core/pressure_trend.c firmware/core/ppg_respiratory_rate.c \
             firmware/core/ppg_baseline_rr.c firmware/shrikefi/web_status.c \
-            firmware/core/skin_thermal.c
+            firmware/core/skin_thermal.c firmware/core/fpga_clock_est.c
 
       - name: Build & run firmware unit tests (incl. FP32 vs INT8 parity)
         run: |
@@ -193,10 +193,37 @@ jobs:
             firmware/core/nn_risk_model.c firmware/core/nn_risk_model_int8.c firmware/core/pm25_correction.c \
             firmware/core/ppg_sqi.c firmware/core/ppg_respiratory_rate.c \
             firmware/core/ppg_baseline_rr.c firmware/core/skin_thermal.c \
-            firmware/core/pressure_trend.c firmware/shrikefi/location.c firmware/shrikefi/sos.c firmware/shrikefi/web_status.c \
+            firmware/core/pressure_trend.c firmware/core/fpga_clock_est.c \
+            firmware/shrikefi/bringup.c firmware/shrikefi/location.c firmware/shrikefi/sos.c firmware/shrikefi/web_status.c \
             firmware/shrikefi/skin_calib.c \
             -lm -o shrikefi_host
           ./shrikefi_host
+
+          gcc -Wall -Wextra -Werror -pedantic -std=c11 \
+            -Ifirmware/shrikefi -Ifirmware/core \
+            firmware/shrikefi/test_status_json.c firmware/shrikefi/web_status.c \
+            firmware/shrikefi/location.c firmware/shrikefi/sos.c firmware/shrikefi/skin_calib.c \
+            -lm -o test_status_json
+          ./test_status_json
+
+          gcc -Wall -Wextra -Wdouble-promotion -Werror -pedantic -std=c11 \
+            -Ifirmware/core firmware/core/test_skin_thermal.c firmware/core/skin_thermal.c -lm -o test_skin_thermal
+          ./test_skin_thermal
+
+          gcc -Wall -Wextra -Wdouble-promotion -Werror -pedantic -std=c11 \
+            -Ifirmware/core firmware/core/test_spo2_cal.c firmware/core/spo2_engine.c -lm -o test_spo2_cal
+          ./test_spo2_cal
+
+          gcc -Wall -Wextra -Wdouble-promotion -Werror -pedantic -std=c11 \
+            -Ifirmware/core firmware/core/test_fpga_clock_est.c firmware/core/fpga_clock_est.c -lm -o test_fpga_clock_est
+          ./test_fpga_clock_est
+
+          gcc -Wall -Wextra -Wdouble-promotion -Werror -pedantic -std=c11 \
+            -Ifirmware/shrikefi firmware/shrikefi/test_bringup.c firmware/shrikefi/bringup.c -o test_bringup
+          ./test_bringup
+
+      - name: Run Python bench-tool unit tests
+        run: python3 -m unittest discover -s tools -p "test_*.py" -v
 
       - name: Run orphaned unit tests (TMP117, skin calibration, PM2.5, control PIN)
         run: |

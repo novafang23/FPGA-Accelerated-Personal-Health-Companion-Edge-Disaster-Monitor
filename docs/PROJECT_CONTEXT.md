@@ -324,6 +324,8 @@ firmware/shrikefi/       ESP32-specific
 |---|---|
 | `cal <oral_ref_C>` | anchor the current skin reading to a reference thermometer |
 | `calstat` | print skin temp, thermal state, settled flag, stored calibration |
+| `selftest` | probe required I2C devices (OLED, MAX30102, MPU6050, BME280; TMP117 optional), listen for PMS5003/GNSS frames, chirp buzzer, check SW1 SOS button |
+| `nnbench` | run `nn_predict_int8()` 10,000 times with `esp_timer_get_time()` and print total/per-call microseconds |
 
 `/cal` refuses unless `skin_thermal` reports `STABLE`.
 
@@ -460,7 +462,7 @@ environment (`temp`, `hum`, `pm25`, `pressure`), `skintemp`/`skinsrc`/`skincal`/
 | Teacher agreement (FP32) | 88.47 % |
 | Teacher agreement (INT8, deployed) | 88.39 % |
 | Inference latency | **0.44 µs** on an x86-64 host at `-O2` |
-| ESP32-S3 latency | **not measured** — do not claim it |
+| ESP32-S3 latency | **not measured** — `nnbench` console command landed in firmware, awaiting on-device serial capture |
 
 "Weights are INT8" ≠ "integer MAC unit": the kernel dequantises and multiplies in
 float on the SX's FPU.
@@ -531,10 +533,11 @@ FP32/INT8 agreement ≥ 99 %), and the PSI/AHA regression suite.
 | Item | Detail |
 |---|---|
 | PM2.5 stuck ≈ 400–470 µg/m³ | Frames pass checksum and drift smoothly, supply measured 4.72 V (in spec) → either genuinely dirty air or a fouled laser chamber. Take the sensor to clean air and watch it; a real sensor falls to 10–20 µg/m³ within ~30 s |
-| `skin_thermal` state bug | Reports `STABLE` too early (seen at 32.3 °C while rising 4 °C/min) and `REWARMING` too late (flat within 0.05 °C for 40 s). Both directions wrong; its rate estimate needs fixing |
-| `ppg_has_optical_contact` | Defined but unused in the device build (`-Wunused-function`); only the host test calls it |
+| `skin_thermal` state bug (on-device verification pending) | State-machine/rate fixes landed (`UNKNOWN` until settled, newest 12-sample float slope, baseline re-anchor on `STABLE`; 4/4 host tests pass); 25 s plateau hardware soak pending |
+| `ppg_has_optical_contact` unused warning (fixed in code) | Duplicate `ppg_has_tissue_signature()` removed; device path calls `ppg_has_optical_contact()` directly (0 `-Wunused-function` warnings in ESP-IDF compile) |
+| SpO2 calibration | Withdrawn `101.8 - 6.67*R` curve replaced by generic `110.0 - 25.0*R` (`_Static_assert` + `spo2_from_ratio()` host tests pass); unvalidated against a reference oximeter pending bench fit (`tools/fit_spo2_calibration.py`) |
 | No IBI A/B comparison | The old bitstream was overwritten and is gitignored, so old-vs-new cannot be compared |
-| FPGA clock never measured | 50 MHz is the datasheet value, assumed not measured |
+| FPGA clock never measured (capture pending) | `fpga_clock_est` beat-pair estimator (`[FPGACLK]` log + `fpgahz` in `/status.json`, 3/3 host tests pass) awaits a >= 60-beat hardware capture; 50 MHz remains nominal until measured |
 | No power/battery measurement | No fuel gauge, no VBAT sense divider |
 | Skin calibration is one point | Additive offset only; the gradient varies with vasomotor state and contact pressure |
 

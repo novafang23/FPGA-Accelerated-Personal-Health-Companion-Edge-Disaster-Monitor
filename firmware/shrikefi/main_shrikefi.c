@@ -44,6 +44,8 @@
 #include "gps_l89hs.h"
 #include "mpu6050.h"
 #include "fall_detect.h"
+#include "fpga_clock_est.h"
+#include "bringup.h"
 
 #ifndef GIT_COMMIT_HASH
 #define GIT_COMMIT_HASH "7963e41"
@@ -94,6 +96,7 @@ typedef struct {
     int   hrv_sample_count;   /* mirrors hrv_state_t.count from Core 0 */
     float spo2_percent;
     int   spo2_valid;         /* mirrors spo2_is_valid() from Core 0 */
+    float spo2_ratio_r;       /* Beer-Lambert red/IR modulation ratio R */
     signal_status_t signal_status; /* real-time contact & perfusion quality */
     float ambient_temp_c;
     float humidity_percent;
@@ -116,6 +119,7 @@ typedef struct {
     fall_state_t fall_state;    /* biomechanical fall detection state          */
     risk_assessment_t risk_result;
     nn_output_t nn_scores;
+    float fpga_clock_hz;      /* measured FPGA clock (Hz), 0 until >= 60 beats */
 } health_system_state_t;
 
 static health_system_state_t g_state;
@@ -323,31 +327,15 @@ typedef struct {
  * returns both wavelengths almost equally. */
 #define PPG_CONTACT_MIN_IR_COUNTS  60000u  /* measured tissue levels are 120k-185k */
 
-/* Kept as a named predicate because the host test exercises it directly
- * (see the optical-contact gate profile). The on-device decision uses
- * ppg_has_tissue_signature() below, which applies the same threshold. */
+/* Tissue-contact optical amplitude predicate.
+ *
+ * Measured on this hardware, the quantity that separates a finger from the
+ * reflective interior of the enclosed shroud is the absolute light budget:
+ *   empty shroud : IR ~18,300  Red ~17,700
+ *   finger       : IR ~128,700 Red ~134,300
+ * Exercised directly by both the device acquisition task and host tests so
+ * they share a single definition. */
 static bool ppg_has_optical_contact(uint32_t ir, uint32_t red) {
-    return ir > PPG_CONTACT_MIN_IR_COUNTS || red > PPG_CONTACT_MIN_IR_COUNTS;
-}
-
-/* Is this light passing through tissue?
- *
- * Measured on this hardware, the ONLY quantity that reliably separates a finger
- * from the reflective interior of the enclosed shroud is the absolute light
- * budget. The ratios are not usable:
- *
- *   empty shroud : IR 18,300  Red 17,700   PI 2.19 %   (dim, high "perfusion")
- *   finger       : IR 128,700 Red 134,300  PI 0.66 %   (bright, low "perfusion")
- *
- * Note that with a finger the RED reading is HIGHER than IR on this board -
- * an earlier version of this function required IR >= Red*1.06 and therefore
- * rejected a real finger. Photodiode gain and LED placement vary between
- * breakouts, so the IR/Red ordering cannot be relied on either.
- *
- * What is reliable is that skin returns roughly an order of magnitude more
- * light than a taped plastic cavity. One threshold, with margin, does the job:
- * a finger clears 60,000 counts, an empty shroud stays near 18,000. */
-static bool ppg_has_tissue_signature(uint32_t ir, uint32_t red) {
     return ir > PPG_CONTACT_MIN_IR_COUNTS || red > PPG_CONTACT_MIN_IR_COUNTS;
 }
 
@@ -360,14 +348,6 @@ static bool ppg_has_tissue_signature(uint32_t ir, uint32_t red) {
  * in the device build, so the host harness has no user for it. */
 #ifdef ESP_PLATFORM
 static bool s_contact_verified = false;
-#endif
-
-/* Mark the tissue predicate as used in the host build too: the host test
- * exercises ppg_has_optical_contact directly, and this alias keeps the two
- * definitions from drifting apart. */
-#ifndef ESP_PLATFORM
-__attribute__((unused))
-static bool (*const ppg_tissue_signature_alias)(uint32_t, uint32_t) = ppg_has_tissue_signature;
 #endif
 
 static void ibi_pipeline_reset(ibi_pipeline_t *p) {
@@ -776,6 +756,9 @@ static void task_ppg_accelerator(void *pvParameters) {
     max30102_sample_t ppg_sample;
     spo2_state_t spo2_state;
     spo2_init(&spo2_state);
+    fpga_clock_est_t fpga_clk_est;
+    fpga_clock_est_init(&fpga_clk_est);
+    static int64_t s_prev_fpga_beat_us = 0;
 
     /* 8-tap running-sum moving average filter (matching moving_average_8tap.v) */
     static uint16_t red_history[8] = {0};
@@ -932,7 +915,7 @@ static void task_ppg_accelerator(void *pvParameters) {
              * A momentary 1-sample glitch or movement must not wipe the 300-beat
              * HRV and SpO2 history buffers immediately, so contact loss is
              * debounced over 100 consecutive bad samples. */
-            bool scope_amp = ppg_has_tissue_signature(ppg_sample.ir, ppg_sample.red);
+            bool scope_amp = ppg_has_optical_contact(ppg_sample.ir, ppg_sample.red);
             bool raw_contact = scope_amp;
             /* True only while THIS sample looked like tissue. Distinct from the
              * debounced flag below, which deliberately lingers. */
@@ -1122,6 +1105,7 @@ static void task_ppg_accelerator(void *pvParameters) {
                     if (xSemaphoreTake(s_data_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
                         g_state.spo2_percent = spo2_get_value(&spo2_state);
                         g_state.spo2_valid = 1;
+                        g_state.spo2_ratio_r = spo2_state.ratio_r;
                         xSemaphoreGive(s_data_mutex);
                     }
                 } else {
@@ -1129,6 +1113,7 @@ static void task_ppg_accelerator(void *pvParameters) {
                         g_state.spo2_valid = 0;
                         /* Never publish pre-settling transient values (e.g. 80s ramp) */
                         g_state.spo2_percent = 0.0f;
+                        g_state.spo2_ratio_r = 0.0f;
                         xSemaphoreGive(s_data_mutex);
                     }
                 }
@@ -1143,6 +1128,26 @@ static void task_ppg_accelerator(void *pvParameters) {
             if (fpga_beat && optical_contact) {
                 /* Hardware beat detected by ForgeFPGA on MISO Bit 7 with verified optical tissue contact */
                 uint32_t ibi_cycles = shrikefi_read_ibi_cycles();
+                int64_t fpga_beat_us_now = esp_timer_get_time();
+                if (s_prev_fpga_beat_us > 0 && fpga_beat_us_now > s_prev_fpga_beat_us) {
+                    uint64_t delta_us64 = (uint64_t)(fpga_beat_us_now - s_prev_fpga_beat_us);
+                    uint32_t ibi_us = (delta_us64 <= UINT32_MAX) ? (uint32_t)delta_us64 : UINT32_MAX;
+                    if (fpga_clock_est_add(&fpga_clk_est, ibi_cycles, ibi_us) &&
+                        (fpga_clk_est.n % FPGA_CLK_EST_MIN_BEATS) == 0u) {
+                        float est_hz = 0.0f;
+                        if (fpga_clock_est_hz(&fpga_clk_est, &est_hz)) {
+                            if (xSemaphoreTake(s_data_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+                                g_state.fpga_clock_hz = est_hz;
+                                xSemaphoreGive(s_data_mutex);
+                            }
+                            ESP_LOGI(TAG, "[FPGACLK] hz=%.0f n=%u rej=%u",
+                                     (double)est_hz,
+                                     (unsigned)fpga_clk_est.n,
+                                     (unsigned)fpga_clk_est.rejected);
+                        }
+                    }
+                }
+                s_prev_fpga_beat_us = fpga_beat_us_now;
                 /* Latch liveness from the RAW beat flag, here, before the
                  * plausibility pipeline runs.
                  *
@@ -1407,6 +1412,7 @@ static void task_ppg_accelerator(void *pvParameters) {
                 /* No optical contact (debounced: 100 consecutive samples below the contact threshold) */
                 s_disconnect_samples = 100;
                 s_last_fpga_beat_ms  = 0;   /* FPGA beat history is scoped to this contact session */
+                s_prev_fpga_beat_us  = 0;
                 sw_finger_start_ms   = 0;
                 sw_last_peak_sample  = 0;
                 sw_peak_sample       = 0;
@@ -1437,6 +1443,7 @@ static void task_ppg_accelerator(void *pvParameters) {
                     g_state.hrv_sample_count   = 0;
                     g_state.spo2_valid         = 0;
                     g_state.spo2_percent       = 0.0f;
+                    g_state.spo2_ratio_r       = 0.0f;
                     g_state.respiratory_rate_bpm = 0.0f;
                     g_state.ppg_sqi            = 0.0f;
                     g_state.perfusion_index    = 0.0f;
@@ -1769,6 +1776,11 @@ static void sos_render_card(ssd1306_t *d, uint32_t active_ms, sos_trigger_t trig
     }
 }
 
+static volatile uint32_t s_selftest_pms_frames = 0u;
+static volatile uint32_t s_selftest_nmea_sentences = 0u;
+static volatile bool     s_selftest_active = false;
+static volatile bool     s_selftest_buzzer_on = false;
+
 static void task_disaster_monitor(void *pvParameters) {
     (void)pvParameters;
     ESP_LOGI(TAG, "Core 1: Disaster Risk Engine & TinyML Task Started.");
@@ -1796,6 +1808,7 @@ static void task_disaster_monitor(void *pvParameters) {
         float pi_pub      = 0.0f;
         float rrdepth_pub = 0.0f;
         float rrconf_pub  = 0.0f;
+        float ratio_r_pub = 0.0f;
 
         /* Persistent environmental sensor state (prevents collapse to 0.0C on momentary packet drops) */
         static float s_last_temp = -100.0f; /* invalid until a real BME280 sample */
@@ -2022,6 +2035,7 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
             pi_pub      = g_state.perfusion_index;
             rrdepth_pub = g_state.rr_rsa_depth_ms;
             rrconf_pub  = g_state.rr_confidence;
+            ratio_r_pub = g_state.spo2_ratio_r;
             xSemaphoreGive(s_data_mutex);
         }
 
@@ -2267,12 +2281,12 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
                     * last for the same backward-compatibility reason. A
                     * negative PM25 means "no fresh PM2.5 reading" - not a
                     * measurement of zero. */
-                   "PMRAW=%.1f,PMCONF=%s,SKINTEMP=%.1f\n",
+                   "PMRAW=%.1f,PMCONF=%s,SKINTEMP=%.1f,R=%.3f\n",
                    hr, engine_spo2, hrv_snapshot.rmssd, env.ambient_temp_c,
                    env.humidity_pct, env.pm25, rr_for_news2, sqi_for_news2,
                    rr_depth_dbg, rr_conf_dbg, pi_pub, hrv_snapshot.count,
                    pm25_raw_pub, pm25_confidence_str(pm25_reading.confidence),
-                   pub_skin_temp);
+                   pub_skin_temp, ratio_r_pub);
             fflush(stdout);
             /* The temporary [STATUS] diagnostic lived here; the structured
              * [TRIAGE] line below carries the same risk fields. */
@@ -2432,13 +2446,13 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
                        pub_skin_temp);
             } else {
                 float tele_spo2 = (spo2 > 0.0f) ? spo2 : g_state.spo2_percent;
-                printf("[TELEMETRY] ACQUIRING,HR=%.1f,SPO2=%.1f,RMSSD=%.1f,TEMP=%.1f,HUM=%.1f,PM25=%.1f,RR=%.1f,SQI=%.2f,RRDEPTH=%.1f,RRCONF=%.2f,HRVN=%d,PMRAW=%.1f,PMCONF=%s,SKINTEMP=%.1f\n",
+                printf("[TELEMETRY] ACQUIRING,HR=%.1f,SPO2=%.1f,RMSSD=%.1f,TEMP=%.1f,HUM=%.1f,PM25=%.1f,RR=%.1f,SQI=%.2f,RRDEPTH=%.1f,RRCONF=%.2f,HRVN=%d,PMRAW=%.1f,PMCONF=%s,SKINTEMP=%.1f,R=%.3f\n",
                        hr, tele_spo2, hrv_snapshot.rmssd,
                        env.ambient_temp_c, env.humidity_pct, env.pm25,
                        rr_pub, sqi_pub, rrdepth_pub, rrconf_pub,
                        hrv_snapshot.count,
                        pm25_raw_pub, pm25_confidence_str(pm25_reading.confidence),
-                       pub_skin_temp);
+                       pub_skin_temp, ratio_r_pub);
             }
             fflush(stdout);
         }
@@ -2631,6 +2645,7 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
             if (xSemaphoreTake(s_data_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
                 st.motion = g_state.imu_motion_energy;
                 st.fall   = fall_state_name(g_state.fall_state);
+                st.fpga_clock_hz = g_state.fpga_clock_hz;
                 /* Live GNSS takes precedence over the stored location. */
                 if (s_has_gps_fix && s_last_gps_coord[0] != '\0') {
                     strncpy(live_gps_buf, s_last_gps_coord, sizeof(live_gps_buf));
@@ -2900,7 +2915,7 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
                 bool alarm_or_fall_cd = (cur_st == SOS_ACTIVE) ||
                                         (cur_st == SOS_ARMED && cur_trig == SOS_TRIGGER_FALL);
 
-                if (btn_down) {
+                if (btn_down && !s_selftest_active) {
                     if (s_btn_mode == 0) {
                         s_btn_mode = alarm_or_fall_cd ? 2 : 1;
                         press_started = true;
@@ -2965,7 +2980,9 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
              * - SOS_ARMED (Fall countdown): 100ms alert chirp at start of each second
              * - Normal: Silenced (LOW) */
             int buzzer_val = 0;
-            if (sos_now == SOS_ACTIVE) {
+            if (s_selftest_buzzer_on) {
+                buzzer_val = 1;
+            } else if (sos_now == SOS_ACTIVE) {
                 buzzer_val = (i % 4 < 2) ? 1 : 0;
             } else if (sos_now == SOS_ARMED && sos_trig == SOS_TRIGGER_FALL) {
                 buzzer_val = (i < 2) ? 1 : 0;
@@ -2984,12 +3001,12 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
         }
 #else
 #if defined(PIN_BUZZER) && PIN_BUZZER >= 0
-        gpio_set_level((gpio_num_t)PIN_BUZZER, (sos_now == SOS_ACTIVE) ? 1 : 0);
+        gpio_set_level((gpio_num_t)PIN_BUZZER, (s_selftest_buzzer_on || sos_now == SOS_ACTIVE) ? 1 : 0);
 #endif
         vTaskDelay(pdMS_TO_TICKS(1000)); // 1 Hz assessment rate
 #endif
 #if defined(PIN_BUZZER) && PIN_BUZZER >= 0
-        if (sos_now != SOS_ACTIVE && sos_now != SOS_ARMED) {
+        if (!s_selftest_buzzer_on && sos_now != SOS_ACTIVE && sos_now != SOS_ARMED) {
             gpio_set_level((gpio_num_t)PIN_BUZZER, 0);
         }
 #endif
@@ -3004,7 +3021,9 @@ static void task_pms5003_uart(void *pvParameters) {
         uint8_t byte;
         int len = uart_read_bytes(s_pms5003.uart_num, &byte, 1, pdMS_TO_TICKS(100));
         if (len > 0) {
-            pms5003_feed_byte(&s_pms5003, byte);
+            if (pms5003_feed_byte(&s_pms5003, byte) == 1) {
+                __atomic_fetch_add(&s_selftest_pms_frames, 1u, __ATOMIC_RELAXED);
+            }
         }
     }
 }
@@ -3019,6 +3038,7 @@ static void task_gps_uart(void *pvParameters) {
         int len = uart_read_bytes(s_gnss.uart_num, rx_buf, sizeof(rx_buf), pdMS_TO_TICKS(100));
         for (int i = 0; i < len; i++) {
             if (gnss_nmea_feed_byte(&s_gnss, rx_buf[i]) == 1) {
+                __atomic_fetch_add(&s_selftest_nmea_sentences, 1u, __ATOMIC_RELAXED);
                 gnss_data_t gdata;
                 if (gnss_nmea_get_data(&s_gnss, &gdata) == 0 && gdata.fix_valid) {
                     if (xSemaphoreTake(s_data_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
@@ -3139,7 +3159,7 @@ static void task_cal_console(void *arg)
 {
     (void)arg;
     char line[40];
-    printf("[CAL] console ready: 'cal <oral_ref_C>' | 'calstat'\n");
+    printf("[CAL] console ready: 'cal <oral_ref_C>' | 'calstat' | 'selftest' | 'nnbench'\n");
     while (true) {
         if (fgets(line, sizeof line, stdin) == NULL) {
             vTaskDelay(pdMS_TO_TICKS(200));
@@ -3190,6 +3210,77 @@ static void task_cal_console(void *arg)
             printf("[CAL] anchored: skin=%.2f ref=%.2f offset=%.2f C\n",
                    (double)snap.skin_temp, (double)ref_c,
                    (double)(ref_c - snap.skin_temp));
+        } else if (strcmp(line, "selftest") == 0) {
+            s_selftest_active = true;
+            printf("[SELFTEST] probing I2C bus (0x3C/0x48/0x57/0x68/0x76)...\n");
+            fflush(stdout);
+
+            bringup_inputs_t in;
+            memset(&in, 0, sizeof(in));
+            static const uint8_t probe_addrs[] = {
+                I2C_ADDR_SSD1306, I2C_ADDR_TMP117, I2C_ADDR_MAX30102,
+                I2C_ADDR_MPU6050, I2C_ADDR_BME280
+            };
+            for (size_t i = 0; i < sizeof(probe_addrs); i++) {
+                in.i2c_present[probe_addrs[i]] = (esp32_i2c_hal_probe(probe_addrs[i]) == 0);
+            }
+
+            const uint32_t pms_start  = __atomic_load_n(&s_selftest_pms_frames, __ATOMIC_RELAXED);
+            const uint32_t nmea_start = __atomic_load_n(&s_selftest_nmea_sentences, __ATOMIC_RELAXED);
+            printf("[SELFTEST] listening up to 10 s for PMS5003 (J3) and GNSS NMEA (J4)...\n");
+            fflush(stdout);
+            for (int tick = 0; tick < 100; tick++) {
+                in.pms_frames = __atomic_load_n(&s_selftest_pms_frames, __ATOMIC_RELAXED) - pms_start;
+                in.nmea_sentences = __atomic_load_n(&s_selftest_nmea_sentences, __ATOMIC_RELAXED) - nmea_start;
+                if (in.pms_frames >= 1u && in.nmea_sentences >= 1u) break;
+                vTaskDelay(pdMS_TO_TICKS(100));
+            }
+
+#if defined(PIN_BUZZER) && PIN_BUZZER >= 0
+            s_selftest_buzzer_on = true;
+            gpio_set_level((gpio_num_t)PIN_BUZZER, 1);
+            vTaskDelay(pdMS_TO_TICKS(200));
+            gpio_set_level((gpio_num_t)PIN_BUZZER, 0);
+            s_selftest_buzzer_on = false;
+#endif
+
+#if defined(CONFIG_SHRIKEFI_SOS_CANCEL_GPIO) && CONFIG_SHRIKEFI_SOS_CANCEL_GPIO >= 0
+            const int sos_gpio = CONFIG_SHRIKEFI_SOS_CANCEL_GPIO;
+#else
+            const int sos_gpio = PIN_SOS_BUTTON;
+#endif
+            in.sos_idle_high = (gpio_get_level((gpio_num_t)sos_gpio) != 0);
+            printf("[SELFTEST] press SW1 (GPIO%d) within 5 s...\n", sos_gpio);
+            fflush(stdout);
+            for (int tick = 0; tick < 100; tick++) {
+                if (gpio_get_level((gpio_num_t)sos_gpio) == 0) {
+                    in.sos_seen_low = true;
+                    break;
+                }
+                vTaskDelay(pdMS_TO_TICKS(50));
+            }
+
+            bringup_result_t res;
+            bringup_evaluate(&in, &res);
+            printf("%s\n", res.report);
+            fflush(stdout);
+            s_selftest_active = false;
+        } else if (strcmp(line, "nnbench") == 0) {
+            nn_output_t bench_out;
+            volatile float sink = 0.0f;
+            const int n_iter = 10000;
+            const int64_t t0 = esp_timer_get_time();
+            for (int i = 0; i < n_iter; i++) {
+                nn_predict_int8(&nn_default_model_int8, &nn_quant_params,
+                                78.0f, 45.0f, 98.0f, 32.0f, 55.0f, 25.0f, &bench_out);
+                sink += bench_out.heat_score;
+            }
+            const int64_t dt_us = esp_timer_get_time() - t0;
+            (void)sink;
+            const float per_call_us = (float)dt_us / (float)n_iter;
+            printf("[NNBENCH] n=%d total_us=%lld per_call_us=%.2f\n",
+                   n_iter, (long long)dt_us, (double)per_call_us);
+            fflush(stdout);
         } else {
             printf("[CAL] unknown command\n");
         }
