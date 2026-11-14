@@ -742,7 +742,8 @@ size_t web_status_json(const valor_status_t *s, char *buf, size_t cap) {
                             s->news2_rr_pts, s->news2_temp_pts) ||
         !json_append(buf, cap, &used, ",\"ssid\":", sizeof(",\"ssid\":") - 1) ||
         !json_append_string(buf, cap, &used, s->ssid ? s->ssid : "") ||
-        !json_append_format(buf, cap, &used, ",\"contact\":%s,\"up\":%lu}",
+        !json_append_format(buf, cap, &used, ",\"fpgahz\":%.0f,\"contact\":%s,\"up\":%lu}",
+                            (double)((s->fpga_clock_hz > 0.0f) ? s->fpga_clock_hz : 0.0f),
                             s->contact ? "true" : "false", (unsigned long)s->uptime_s)) {
         return 0;
     }

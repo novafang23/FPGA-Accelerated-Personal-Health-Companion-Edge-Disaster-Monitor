@@ -206,6 +206,7 @@ typedef struct {
     unsigned news2_spo2_pts;
     unsigned news2_rr_pts;
     unsigned news2_temp_pts;
+    float    fpga_clock_hz;      /* measured FPGA clock (Hz), 0 until >=60 beats */
 } valor_status_t;
 
 /* Record a reference temperature and derive the per-session core offset.
