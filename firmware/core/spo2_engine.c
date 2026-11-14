@@ -6,6 +6,16 @@
 #include <stdint.h>
 #include <math.h>
 
+_Static_assert((int)SPO2_CAL_SLOPE >= 15 && (int)SPO2_CAL_SLOPE <= 40,
+               "SPO2_CAL_SLOPE outside safe physiological range [15, 40]");
+
+float spo2_from_ratio(float r) {
+    float s = SPO2_CAL_INTERCEPT - SPO2_CAL_SLOPE * r;
+    if (s > 100.0f) s = 100.0f;
+    if (s < 0.0f)   s = 0.0f;
+    return s;
+}
+
 void spo2_init(spo2_state_t *state) {
     *state = (spo2_state_t){
         .red_mean          = 0.0f,
@@ -130,12 +140,10 @@ void spo2_add_samples(spo2_state_t *state, uint32_t red_filtered,
                 window_valid = 1;
                 state->windows_valid++;
 
-                /* Empirical calibration curve with the 2-point sensor calibration
-                 * applied (see SPO2_CAL_INTERCEPT / SPO2_CAL_SLOPE). */
-                float raw_spo2 = SPO2_CAL_INTERCEPT - SPO2_CAL_SLOPE * ratio_r;
+                /* Empirical linear calibration curve (SPO2_CAL_INTERCEPT - SPO2_CAL_SLOPE * R). */
+                float raw_spo2 = spo2_from_ratio(ratio_r);
 
                 /* Clamp to physiological clinical range [70, 100] */
-                if (raw_spo2 > 100.0f) raw_spo2 = 100.0f;
                 if (raw_spo2 < 70.0f)  raw_spo2 = 70.0f;
 
                 /* Slew-rate limiting / outlier dampening, to reject motion spikes.

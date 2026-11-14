@@ -60,21 +60,15 @@ extern "C" {
 #define SPO2_STABLE_MIN_WINDOWS      3     /* Minimum windows compared for stability */
 #define SPO2_STABLE_SPREAD_PCT       3.5f  /* Flatness tolerance band across 3 baseline windows, in SpO2 % */
 
-/* Two-point sensor calibration against a reference fingertip oximeter (2026-10-17).
+/* Generic MAX30102 empirical curve: SpO2 = 110.0 - 25.0 * R.
  *
- * The generic MAX30102 curve (SpO2 = 110 - 25*R) over-reacted on this sensor:
- *   rest:  device ~99-100%   while the reference read 98%
- *   nadir: device ~91-92%    while the reference read 96% (breath-hold)
- * A 2-point fit in the SpO2 domain gives a shallower slope for this optical path:
- *   SpO2 = 101.8 - 6.67*R
- *
- * This is a ROUGH two-point calibration from approximate readings. It compresses
- * the dynamic range versus the generic curve, so it may under-report severe
- * desaturation. Re-calibrate if the sensor, contact geometry or LED current
- * changes. Set SPO2_CAL_SLOPE to 25.0f and SPO2_CAL_INTERCEPT to 110.0f to
- * restore the generic curve. */
-#define SPO2_CAL_INTERCEPT          101.8f
-#define SPO2_CAL_SLOPE                6.67f
+ * History: A 2026-10-17 two-point adjustment (101.8 - 6.67*R) was withdrawn because
+ * a 6.67 slope compresses dynamic range to ~4% per 0.6 R: at arterial hypoxia
+ * R = 0.85 (real SpO2 ~89%), 101.8 - 6.67*R reports ~96.1% and masks desaturation.
+ * Do not lower SPO2_CAL_SLOPE below 15 without multi-point oximeter bench fit
+ * data (see tools/fit_spo2_calibration.py; enforced by _Static_assert in .c). */
+#define SPO2_CAL_INTERCEPT          110.0f
+#define SPO2_CAL_SLOPE               25.0f
 
 typedef struct {
     /* Per-window Welford accumulators for the mean (DC) and variance (AC).
@@ -129,6 +123,9 @@ typedef struct {
 
 /* Initialize / reset SpO2 state */
 void  spo2_init(spo2_state_t *state);
+
+/* Convert a Beer-Lambert modulation ratio R to SpO2 (%) clamped to [0, 100]. */
+float spo2_from_ratio(float r);
 
 /* Feed a pair of filtered Red and IR samples (18-bit); SpO2 is recomputed at end of each window */
 void  spo2_add_samples(spo2_state_t *state, uint32_t red_filtered, uint32_t ir_filtered);
