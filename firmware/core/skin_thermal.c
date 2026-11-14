@@ -44,7 +44,7 @@ const char *skin_therm_state_name(skin_therm_state_t s)
     }
 }
 
-/* Least-squares slope (C/min) over the ring, plus the raw trend. */
+/* Least-squares slope (C/min) over the newest RATE_WINDOW samples, plus raw trend. */
 static float ring_rate(const skin_thermal_t *t, float *trend_out)
 {
     const uint8_t n = t->ring_n;
@@ -52,16 +52,20 @@ static float ring_rate(const skin_thermal_t *t, float *trend_out)
         if (trend_out) *trend_out = 0.0f;
         return 0.0f;
     }
-    const uint8_t oldest = (n >= SKIN_THERM_RING_SIZE) ? t->ring_head : 0u;
-    const uint32_t t_ref = t->ring_ms[oldest];
+    const uint8_t win = (n < (uint8_t)SKIN_THERM_RATE_WINDOW)
+                        ? n : (uint8_t)SKIN_THERM_RATE_WINDOW;
+    const uint8_t start = (uint8_t)((t->ring_head + SKIN_THERM_RING_SIZE - win)
+                                    % SKIN_THERM_RING_SIZE);
+    const uint32_t t_ref = t->ring_ms[start];
+    const float y_ref = t->ring[start];
 
-    double sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
+    float sx = 0.0f, sy = 0.0f, sxx = 0.0f, sxy = 0.0f;
     float newest = 0.0f;
     uint8_t counted = 0u;
-    for (uint8_t i = 0; i < n; i++) {
-        const uint8_t idx = (uint8_t)((oldest + i) % SKIN_THERM_RING_SIZE);
-        const double x = (double)(t->ring_ms[idx] - t_ref) / 1000.0;
-        const double y = (double)t->ring[idx];
+    for (uint8_t i = 0; i < win; i++) {
+        const uint8_t idx = (uint8_t)((start + i) % SKIN_THERM_RING_SIZE);
+        const float x = (float)(t->ring_ms[idx] - t_ref) / 1000.0f;
+        const float y = t->ring[idx] - y_ref;
         sx += x; sy += y; sxx += x * x; sxy += x * y;
         newest = t->ring[idx];
         counted++;
@@ -72,9 +76,9 @@ static float ring_rate(const skin_thermal_t *t, float *trend_out)
     }
     if (trend_out) *trend_out = newest - t->baseline_c;
 
-    const double den = (double)counted * sxx - sx * sx;
-    if (fabs(den) < 1e-9) return 0.0f;
-    return (float)(((double)counted * sxy - sx * sy) / den * 60.0);
+    const float den = (float)counted * sxx - sx * sx;
+    if (fabsf(den) < 1e-6f) return 0.0f;
+    return ((float)counted * sxy - sx * sy) / den * 60.0f;
 }
 
 void skin_thermal_update(skin_thermal_t *t, float skin_c, float amb_c,
@@ -100,6 +104,8 @@ void skin_thermal_update(skin_thermal_t *t, float skin_c, float amb_c,
 
     if (!live) {
         t->state = SKIN_THERM_UNKNOWN;
+        t->pending = SKIN_THERM_UNKNOWN;
+        t->pending_n = 0u;
         t->valid = false;
         t->trend_c = 0.0f;
         t->rate_c_per_min = 0.0f;
@@ -144,15 +150,17 @@ void skin_thermal_update(skin_thermal_t *t, float skin_c, float amb_c,
 
     skin_therm_state_t want;
     if (!t->valid) {
-        want = SKIN_THERM_STABLE;
+        want = SKIN_THERM_UNKNOWN;
     } else if (skin_c <= SKIN_THERM_COLD_ABS_C) {
         want = SKIN_THERM_VASOCONSTRICTED;
     } else if (trend <= SKIN_THERM_COOLING_C && rate <= -SKIN_THERM_RATE_MIN_C_MIN) {
         want = SKIN_THERM_COOLING;
     } else if (trend >= SKIN_THERM_REWARMING_C && rate >= SKIN_THERM_RATE_MIN_C_MIN) {
         want = SKIN_THERM_REWARMING;
-    } else {
+    } else if (fabsf(rate) <= SKIN_THERM_RATE_MIN_C_MIN) {
         want = SKIN_THERM_STABLE;
+    } else {
+        want = (t->state == SKIN_THERM_STABLE) ? SKIN_THERM_UNKNOWN : t->state;
     }
 
     /* Hysteresis: a single noisy sample must not flip the published label.
@@ -177,5 +185,12 @@ void skin_thermal_update(skin_thermal_t *t, float skin_c, float amb_c,
     if (t->pending_n >= SKIN_THERM_DWELL) {
         t->state = want;
         t->pending_n = 0u;
+        if (want == SKIN_THERM_STABLE) {
+            /* Re-anchor so a completed rise/cool does not bias future trend. */
+            t->baseline_c = skin_c;
+            t->amb_baseline_c = amb_c;
+            t->trend_c = 0.0f;
+            t->trend_amb_c = 0.0f;
+        }
     }
 }

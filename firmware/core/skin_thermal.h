@@ -31,6 +31,7 @@
 
 #define SKIN_THERM_RING_SIZE        30      /* 30 s at 1 Hz for the rate fit      */
 #define SKIN_THERM_MIN_SAMPLES      12      /* below this the rate is not trusted */
+#define SKIN_THERM_RATE_WINDOW      12u     /* newest samples used for rate slope */
 #define SKIN_THERM_RATE_MIN_C_MIN   0.15f   /* |dT/dt| below this = STABLE        */
 #define SKIN_THERM_RATE_MAX_C_MIN   2.00f   /* beyond this is the model, not skin */
 #define SKIN_THERM_COOLING_C      (-0.35f)  /* trend at/below this = COOLING      */
