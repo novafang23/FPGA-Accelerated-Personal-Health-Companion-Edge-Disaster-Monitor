@@ -931,18 +931,26 @@ void disaster_assess_nn(const hrv_state_t *hrv, float spo2, float bpm, const env
 }
 #endif /* NN_ENABLE_FLOAT32_MODEL */
 
-/* Run AI-powered neural network disaster risk assessment (INT8 quantized). */
-void disaster_assess_nn_int8(const hrv_state_t *hrv, float spo2, float bpm,
-                             const env_sensors_t *env, risk_assessment_t *result,
-                             nn_output_t *raw_out) {
+/* Run AI-powered neural network disaster risk assessment (INT8 quantized)
+ * with optional hardware accelerator backend + transparent MCU fallback. */
+void disaster_assess_nn_int8_with_backend(const hrv_state_t *hrv, float spo2, float bpm,
+                                          const env_sensors_t *env, risk_assessment_t *result,
+                                          nn_output_t *raw_out,
+                                          disaster_nn_backend_fn hw_backend, void *hw_ctx,
+                                          bool *used_hw_backend) {
     float rmssd;
     nn_output_t nn_out;
+
+    if (used_hw_backend != NULL) {
+        *used_hw_backend = false;
+    }
 
     if (result == NULL) {
         return;
     }
 
     memset(result, 0, sizeof(risk_assessment_t));
+    memset(&nn_out, 0, sizeof(nn_output_t));
 
     /* The cyclone/storm hazard comes from a pressure TREND, which these
      * functions do not compute, so it must be marked unavailable EXPLICITLY.
@@ -1000,9 +1008,25 @@ void disaster_assess_nn_int8(const hrv_state_t *hrv, float spo2, float bpm,
      * so the neural network does not falsely interpret 0.0f as severe asphyxia/hypoxemia */
     float nn_spo2 = (spo2 > 0.0f) ? spo2 : 96.0f;
 
-    /* Run INT8 neural network forward pass */
-    nn_predict_int8(&nn_default_model_int8, &nn_quant_params, bpm, rmssd, nn_spo2,
-                    env->ambient_temp_c, env->humidity_pct, nn_pm25, &nn_out);
+    /* Try hardware INT8 accelerator first when supplied; fall back cleanly to
+     * software INT8 on any transport, CRC, or readiness error. */
+    bool hw_ok = false;
+    if (hw_backend != NULL) {
+        hw_ok = hw_backend(bpm, rmssd, nn_spo2, env->ambient_temp_c,
+                           env->humidity_pct, nn_pm25, &nn_out, hw_ctx) &&
+                nn_out.valid &&
+                isfinite(nn_out.heat_score) &&
+                isfinite(nn_out.pollution_score) &&
+                isfinite(nn_out.flood_score);
+    }
+    if (hw_ok) {
+        if (used_hw_backend != NULL) {
+            *used_hw_backend = true;
+        }
+    } else {
+        nn_predict_int8(&nn_default_model_int8, &nn_quant_params, bpm, rmssd, nn_spo2,
+                        env->ambient_temp_c, env->humidity_pct, nn_pm25, &nn_out);
+    }
 
     if (!nn_out.valid) {
         result->heat_risk = RISK_UNKNOWN;
@@ -1058,6 +1082,14 @@ void disaster_assess_nn_int8(const hrv_state_t *hrv, float spo2, float bpm,
 
     /* Overall risk triage via robust multi-modality aggregation */
     finalize_overall_risk(result, "All vitals normal -- AI risk engine clear (INT8)");
+}
+
+/* Run AI-powered neural network disaster risk assessment (INT8 quantized). */
+void disaster_assess_nn_int8(const hrv_state_t *hrv, float spo2, float bpm,
+                             const env_sensors_t *env, risk_assessment_t *result,
+                             nn_output_t *raw_out) {
+    disaster_assess_nn_int8_with_backend(hrv, spo2, bpm, env, result, raw_out,
+                                         NULL, NULL, NULL);
 }
 
 /* Clinical biomarker models. The Moran PSI formula is published; the AHA and

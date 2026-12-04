@@ -78,6 +78,34 @@ static inline void xSemaphoreGive(SemaphoreHandle_t s) { (void)s; }
 static const char *TAG __attribute__((unused)) = "SHRIKEFI_MAIN";
 static SemaphoreHandle_t s_data_mutex __attribute__((unused)) = NULL;
 static bool s_fpga_link_ready = false;
+#ifdef ESP_PLATFORM
+static bool s_fpga_npu_ready = false;
+static bool s_fpga_wdt_ok = false;
+
+typedef struct {
+    uint16_t hw_cycles;
+    bool     wdt_tripped;
+} fpga_nn_ctx_t;
+
+static bool fpga_nn_backend_cb(float bpm, float rmssd, float spo2,
+                               float temp_c, float humidity_pct, float pm25,
+                               nn_output_t *out, void *ctx) {
+    fpga_nn_ctx_t *c = (fpga_nn_ctx_t *)ctx;
+    uint16_t cycles = 0u;
+    bool wdt_trip = false;
+    shrikefi_err_t err = shrikefi_fpga_nn_predict(bpm, rmssd, spo2,
+                                                  temp_c, humidity_pct, pm25,
+                                                  out, &cycles, &wdt_trip);
+    if (err != SHRIKEFI_OK) {
+        return false;
+    }
+    if (c != NULL) {
+        c->hw_cycles   = cycles;
+        c->wdt_tripped = wdt_trip;
+    }
+    return true;
+}
+#endif
 
 /* Signal quality and contact status */
 typedef enum {
@@ -836,6 +864,14 @@ static void task_ppg_accelerator(void *pvParameters) {
                 }
             }
             if (!s_max30102.initialized) {
+                /* Keep FPGA hardware watchdog petted (~2 Hz) while MAX30102 is
+                 * absent/uninitialized so an unplugged sensor never falsely
+                 * trips the MCU-halt fault LED. */
+                static uint8_t s_wdt_idle_div = 0u;
+                if (s_fpga_link_ready && (++s_wdt_idle_div >= 5u)) {
+                    s_wdt_idle_div = 0u;
+                    shrikefi_write_ir_sample(0u);
+                }
                 vTaskDelay(pdMS_TO_TICKS(100));
                 continue;
             }
@@ -1183,8 +1219,11 @@ static void task_ppg_accelerator(void *pvParameters) {
                                       ? ((float)(s_total_samples - s_last_fpga_peak_sample) * (1000.0f / PPG_FIFO_RATE_HZ))
                                       : 0.0f;
                 s_last_fpga_peak_sample = s_total_samples;
-                float ibi_ms = (sample_ibi_ms >= IBI_MIN_MS && sample_ibi_ms <= IBI_MAX_MS)
-                               ? sample_ibi_ms : cycle_ibi_ms;
+                /* Only fall back to cycle_ibi_ms on the very first beat
+                 * (sample_ibi_ms == 0) or sub-minimum glitch; when sample_ibi_ms
+                 * exceeds IBI_MAX_MS, preserve the true gap so ibi_pipeline_submit()
+                 * rejects it rather than accepting a wrapped counter interval. */
+                float ibi_ms = (sample_ibi_ms >= IBI_MIN_MS) ? sample_ibi_ms : cycle_ibi_ms;
 
                 /* Split-beat guard - CAUSE NOW ESTABLISHED.
                  * The detector fires twice on roughly one beat in six. The
@@ -2053,6 +2092,8 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
 
         nn_output_t nn_out;
         memset(&nn_out, 0, sizeof(nn_out));
+        const char *nn_src_pub = "NONE";
+        float       nn_us_pub  = 0.0f;
 
         /* Emergency assist (requirement 6) needs the clinical level outside the
          * vitals_ready branch, so the emergency state machine can be updated
@@ -2164,9 +2205,29 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
                     "Not instrumented: neither skin nor ambient temperature available";
             }
 
-            /* 2. Execute On-Device TinyML INT8 Neural Network (single-pass populates both risk and telemetry) */
+            /* 2. Execute On-Device TinyML INT8 Neural Network (ForgeFPGA NPU with seamless MCU fallback) */
             if (ambient_valid) {
-                disaster_assess_nn_int8(&hrv_snapshot, engine_spo2, hr, &env_for_assessment, &nn_risk, &nn_out);
+                fpga_nn_ctx_t nn_ctx = { 0u, false };
+                bool used_fpga_nn = false;
+                const int64_t nn_t0 = esp_timer_get_time();
+                disaster_assess_nn_int8_with_backend(
+                    &hrv_snapshot, engine_spo2, hr, &env_for_assessment,
+                    &nn_risk, &nn_out,
+                    s_fpga_npu_ready ? fpga_nn_backend_cb : NULL,
+                    &nn_ctx, &used_fpga_nn);
+                const int64_t nn_dt_us = esp_timer_get_time() - nn_t0;
+                if (nn_out.valid) {
+                    if (used_fpga_nn) {
+                        nn_src_pub    = "FPGA";
+                        nn_us_pub     = (nn_ctx.hw_cycles > 0u)
+                                        ? ((float)nn_ctx.hw_cycles / 50.0f)
+                                        : (float)nn_dt_us;
+                        s_fpga_wdt_ok = !nn_ctx.wdt_tripped;
+                    } else {
+                        nn_src_pub = "MCU";
+                        nn_us_pub  = (float)nn_dt_us;
+                    }
+                }
 
                 /* An UNKNOWN verdict here is a refusal, not a calm reading.
                  * Print the reason once per change so the serial log explains
@@ -2588,10 +2649,13 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
              * all zero-initialised each cycle when no assessment ran, and
              * ai_valid is false then, so "declined" and "scored 0" stay
              * distinguishable on the page. */
-            st.nn_heat      = nn_out.heat_score;
-            st.nn_pollution = nn_out.pollution_score;
-            st.nn_flood     = nn_out.flood_score;
-            st.ai_valid     = (nn_risk.overall_risk != RISK_UNKNOWN);
+            st.nn_heat       = nn_out.heat_score;
+            st.nn_pollution  = nn_out.pollution_score;
+            st.nn_flood      = nn_out.flood_score;
+            st.ai_valid      = (nn_risk.overall_risk != RISK_UNKNOWN);
+            st.nn_source     = nn_src_pub;
+            st.nn_latency_us = nn_us_pub;
+            st.fpga_wdt_ok   = s_fpga_npu_ready && s_fpga_wdt_ok;
             st.rule_heat      = risk_level_to_string(rule_risk.heat_risk);
             st.rule_pollution = risk_level_to_string(rule_risk.pollution_risk);
             st.rule_flood     = risk_level_to_string(rule_risk.flood_risk);
@@ -3263,6 +3327,17 @@ static void task_cal_console(void *arg)
             bringup_result_t res;
             bringup_evaluate(&in, &res);
             printf("%s\n", res.report);
+            {
+                shrikefi_fpga_status_t fpga_st;
+                if (shrikefi_fpga_probe_status(&fpga_st) == SHRIKEFI_OK) {
+                    printf("[SELFTEST] FPGA v2.0 NPU: PASS (magic=0x%02X ver=0x%02X weights=%s wdt_tripped=%s)\n",
+                           (unsigned)fpga_st.magic, (unsigned)fpga_st.version,
+                           fpga_st.weights_loaded ? "LOADED" : "EMPTY",
+                           fpga_st.wdt_tripped ? "YES" : "NO");
+                } else {
+                    printf("[SELFTEST] FPGA v2.0 NPU: LEGACY/OFFLINE (MCU software INT8 active)\n");
+                }
+            }
             fflush(stdout);
             s_selftest_active = false;
         } else if (strcmp(line, "nnbench") == 0) {
@@ -3278,8 +3353,37 @@ static void task_cal_console(void *arg)
             const int64_t dt_us = esp_timer_get_time() - t0;
             (void)sink;
             const float per_call_us = (float)dt_us / (float)n_iter;
-            printf("[NNBENCH] n=%d total_us=%lld per_call_us=%.2f\n",
+            printf("[NNBENCH] MCU_sw: n=%d total_us=%lld per_call_us=%.2f\n",
                    n_iter, (long long)dt_us, (double)per_call_us);
+            if (s_fpga_npu_ready) {
+                const int n_hw = 200;
+                int ok_hw = 0;
+                uint16_t last_cyc = 0u;
+                bool last_wdt = false;
+                float max_diff = 0.0f;
+                const int64_t hw_t0 = esp_timer_get_time();
+                for (int i = 0; i < n_hw; i++) {
+                    nn_output_t hw_out;
+                    if (shrikefi_fpga_nn_predict(78.0f, 45.0f, 98.0f, 32.0f, 55.0f, 25.0f,
+                                                 &hw_out, &last_cyc, &last_wdt) == SHRIKEFI_OK) {
+                        ok_hw++;
+                        float dh = fabsf(hw_out.heat_score - bench_out.heat_score);
+                        float dp = fabsf(hw_out.pollution_score - bench_out.pollution_score);
+                        float df = fabsf(hw_out.flood_score - bench_out.flood_score);
+                        if (dh > max_diff) max_diff = dh;
+                        if (dp > max_diff) max_diff = dp;
+                        if (df > max_diff) max_diff = df;
+                    }
+                }
+                const int64_t hw_dt = esp_timer_get_time() - hw_t0;
+                const float rtt_us = (float)hw_dt / (float)n_hw;
+                const float hw_us  = (float)last_cyc / 50.0f;
+                printf("[NNBENCH] FPGA_hw: ok=%d/%d hw_cycles=%u hw_us=%.2f spi_rtt_us=%.2f max_diff=%.4f wdt=%s\n",
+                       ok_hw, n_hw, (unsigned)last_cyc, (double)hw_us, (double)rtt_us,
+                       (double)max_diff, last_wdt ? "TRIPPED" : "OK");
+            } else {
+                printf("[NNBENCH] FPGA_hw: unavailable (legacy bitstream or weights not loaded)\n");
+            }
             fflush(stdout);
         } else {
             printf("[CAL] unknown command\n");
@@ -3340,6 +3444,22 @@ void app_main(void) {
     shrikefi_err_t link_err = shrikefi_link_init();
     s_fpga_link_ready = (link_err == SHRIKEFI_OK);
     if (s_fpga_link_ready) {
+        shrikefi_fpga_status_t fpga_st;
+        if (shrikefi_fpga_probe_status(&fpga_st) == SHRIKEFI_OK && fpga_st.npu_present) {
+            ESP_LOGI(TAG, "ForgeFPGA v2.0 Coprocessor detected (magic=0x%02X ver=0x%02X); uploading 944B NN weights...",
+                     (unsigned)fpga_st.magic, (unsigned)fpga_st.version);
+            if (shrikefi_fpga_load_nn_weights() == SHRIKEFI_OK) {
+                s_fpga_npu_ready = true;
+                s_fpga_wdt_ok    = !fpga_st.wdt_tripped;
+                ESP_LOGI(TAG, "ForgeFPGA v2.0 NPU ONLINE (BRAM0=512B + BRAM1=432B verified, hardware WDT armed)");
+            } else {
+                s_fpga_npu_ready = false;
+                ESP_LOGW(TAG, "ForgeFPGA BRAM weight upload verification failed; using MCU INT8 fallback");
+            }
+        } else {
+            s_fpga_npu_ready = false;
+            ESP_LOGI(TAG, "ForgeFPGA legacy PPG-only bitstream detected; NPU using MCU INT8 fallback");
+        }
         shrikefi_set_threshold(120);
         ESP_LOGI(TAG, "ForgeFPGA runtime link ready (threshold 120)");
     } else {
@@ -3697,6 +3817,19 @@ void app_main(void) {
      * CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK is enabled in sdkconfig.defaults so
      * the next overflow of this kind panics immediately and names the task,
      * instead of corrupting memory somewhere unrelated. */
+    /* Clear any boot-window FPGA watchdog trip (SoftAP / OLED / 5 s MAX30102
+     * settle can exceed the 2.52 s hardware WDT before task_ppg_accelerator
+     * starts streaming at 100 Hz). */
+    if (s_fpga_npu_ready) {
+        shrikefi_fpga_status_t boot_st;
+        if (shrikefi_fpga_probe_status(&boot_st) == SHRIKEFI_OK) {
+            if (boot_st.wdt_tripped) {
+                (void)shrikefi_fpga_probe_status(&boot_st);
+            }
+            s_fpga_wdt_ok = !boot_st.wdt_tripped;
+        }
+    }
+
     xTaskCreatePinnedToCore(task_ppg_accelerator, "PPG_Accel",    7168, NULL, 5, NULL, 0); // Core 0
     xTaskCreatePinnedToCore(task_disaster_monitor, "Risk_Monitor", 10240, NULL, 2, NULL, 1); // Core 1
     xTaskCreatePinnedToCore(task_pms5003_uart, "PMS5003_UART",     4096, NULL, 3, NULL, 1); // Core 1

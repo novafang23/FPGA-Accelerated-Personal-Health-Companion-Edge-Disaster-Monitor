@@ -97,3 +97,21 @@ if %errorlevel% neq 0 (
     echo [ERROR] test_bringup regression - see failures above
     exit /b 1
 )
+
+echo ================================================================
+echo   FORGEFPGA v2.0 NPU BRIDGE ^& CRC PROTOCOL TESTS
+echo ================================================================
+gcc -Wall -Wextra -Wdouble-promotion -Werror -pedantic -std=c11 -I. -I../../firmware/core -o "%TEMP%\test_fpga_nn_bridge.exe" ^
+  test_fpga_nn_bridge.c shrikefi_link_driver.c esp32_i2c_hal.c ^
+  ../../firmware/core/disaster_risk_engine.c ../../firmware/core/nn_risk_model.c ^
+  ../../firmware/core/nn_risk_model_int8.c ../../firmware/core/hrv_analysis.c ^
+  ../../firmware/core/pm25_correction.c ../../firmware/core/pressure_trend.c -lm
+if %errorlevel% neq 0 (
+    echo [ERROR] test_fpga_nn_bridge failed to compile!
+    exit /b 1
+)
+"%TEMP%\test_fpga_nn_bridge.exe"
+if %errorlevel% neq 0 (
+    echo [ERROR] test_fpga_nn_bridge regression - see failures above
+    exit /b 1
+)

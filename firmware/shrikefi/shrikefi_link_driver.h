@@ -31,10 +31,38 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "nn_risk_model.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* VALOR v2.0 CS-framed SPI coprocessor protocol constants (forgefpga_ppg_top.v) */
+#define SHRIKEFI_FPGA_MAGIC_ID      0x56u /* 'V' */
+#define SHRIKEFI_FPGA_PROTO_V2      0x20u /* v2.0 */
+#define SHRIKEFI_CMD_STATUS         0xA0u
+#define SHRIKEFI_CMD_BRAM_WRITE     0xB0u
+#define SHRIKEFI_CMD_NN_RUN         0xC0u
+#define SHRIKEFI_CMD_NN_READ        0xC1u
+#define SHRIKEFI_CMD_SET_THRESHOLD  0xD0u
+
+#define SHRIKEFI_STATUS_FAMILY_MASK 0xF0u
+#define SHRIKEFI_STATUS_FAMILY_VAL  0x50u
+#define SHRIKEFI_STATUS_WDT_TRIPPED 0x08u
+#define SHRIKEFI_STATUS_WEIGHTS_OK  0x04u
+#define SHRIKEFI_STATUS_NN_BUSY     0x02u
+#define SHRIKEFI_STATUS_NN_DONE     0x01u
+
+typedef struct {
+    uint8_t magic;
+    uint8_t version;
+    uint8_t status_raw;
+    bool    npu_present;
+    bool    weights_loaded;
+    bool    nn_busy;
+    bool    nn_done;
+    bool    wdt_tripped;
+} shrikefi_fpga_status_t;
 
 typedef enum {
     SHRIKEFI_OK = 0,
@@ -99,9 +127,8 @@ shrikefi_err_t shrikefi_link_init(void);
  * @brief Set systolic peak detection threshold on FPGA
  * @param threshold Threshold value (e.g. 120)
  *
- * NOTE: The systolic peak detection threshold is currently hardwired/strapped
- * to 120 in ForgeFPGA RTL (forgefpga_ppg_top.v). This function updates the
- * software driver register.
+ * Updates the software driver shadow register and, when VALOR v2.0 FPGA RTL
+ * is active, writes the dynamic threshold register on the FPGA via CMD 0xD0.
  */
 shrikefi_err_t shrikefi_set_threshold(uint8_t threshold);
 
@@ -172,6 +199,51 @@ bool shrikefi_link_miso_stable_under_pulls(void);
  * is re-established after finger removal.
  */
 void shrikefi_link_reset_beat_tracking(void);
+
+/* -------------------------------------------------------------------------
+ * VALOR v2.0 3-in-1 Coprocessor API (Hardware INT8 NPU, BRAM loader, WDT)
+ * All runtime SPI2 transfers are serialized internally via s_fpga_spi_mutex.
+ * ------------------------------------------------------------------------- */
+
+/**
+ * @brief Pure parser for a 4-byte CMD 0xA0 status reply (host unit-testable).
+ */
+bool shrikefi_fpga_parse_status_reply(const uint8_t rx[4], shrikefi_fpga_status_t *out);
+
+/**
+ * @brief Pure parser & XOR-CRC verifier for an 8-byte CMD 0xC1 NN reply.
+ */
+bool shrikefi_fpga_verify_nn_reply(const uint8_t rx[8], uint8_t out_q[3],
+                                   uint16_t *hw_cycles, bool *wdt_tripped);
+
+/**
+ * @brief Probe FPGA v2.0 hardware ID, NPU readiness, and watchdog sticky flag.
+ *        Clears the FPGA's sticky watchdog flag upon successful read.
+ */
+shrikefi_err_t shrikefi_fpga_probe_status(shrikefi_fpga_status_t *out);
+
+/**
+ * @brief Stream the 944-byte quantized TinyML model (BRAM0=512B, BRAM1=432B)
+ *        into the ForgeFPGA's North-bank hard BRAMs via CMD 0xB0 and verify
+ *        weights_loaded via CMD 0xA0.
+ */
+shrikefi_err_t shrikefi_fpga_load_nn_weights(void);
+
+/**
+ * @brief Run one quantized 6-input -> 3-output inference on the ForgeFPGA NPU
+ *        (CMD 0xC0 -> 200 us wait -> CMD 0xC1 + XOR-CRC verification).
+ */
+shrikefi_err_t shrikefi_fpga_nn_predict_u8(const uint8_t in_q[6], uint8_t out_q[3],
+                                           uint16_t *hw_cycles, bool *wdt_tripped);
+
+/**
+ * @brief End-to-end hardware INT8 prediction wrapper: quantizes float inputs,
+ *        executes on ForgeFPGA NPU with CRC check, and dequantizes outputs.
+ */
+shrikefi_err_t shrikefi_fpga_nn_predict(float bpm, float rmssd, float spo2,
+                                        float temp_c, float humidity_pct, float pm25,
+                                        nn_output_t *out, uint16_t *hw_cycles,
+                                        bool *wdt_tripped);
 
 #ifdef __cplusplus
 }

@@ -166,3 +166,60 @@ void nn_predict_int8(
     out->flood_score     = out_logit[2];
     out->valid           = true;
 }
+
+bool nn_quantize_inputs_u8(
+    float hr, float rmssd, float spo2,
+    float temp, float hum, float pm25,
+    uint8_t out_q[NN_INPUT_SIZE]
+) {
+    if (!out_q) return false;
+    if (!isfinite(hr) || !isfinite(rmssd) || !isfinite(spo2) ||
+        !isfinite(temp) || !isfinite(hum) || !isfinite(pm25)) {
+        return false;
+    }
+
+    float norm[NN_INPUT_SIZE];
+    norm[0] = (hr    - NN_HR_MIN)    / (NN_HR_MAX    - NN_HR_MIN);
+    norm[1] = (rmssd - NN_RMSSD_MIN) / (NN_RMSSD_MAX - NN_RMSSD_MIN);
+    norm[2] = (spo2  - NN_SPO2_MIN)  / (NN_SPO2_MAX  - NN_SPO2_MIN);
+    norm[3] = (temp  - NN_TEMP_MIN)  / (NN_TEMP_MAX  - NN_TEMP_MIN);
+    norm[4] = (hum   - NN_HUM_MIN)   / (NN_HUM_MAX   - NN_HUM_MIN);
+    norm[5] = (pm25  - NN_PM25_MIN)  / (NN_PM25_MAX  - NN_PM25_MIN);
+
+    for (int i = 0; i < NN_INPUT_SIZE; i++) {
+        if (!isfinite(norm[i])) return false;
+        if (norm[i] < 0.0f) norm[i] = 0.0f;
+        if (norm[i] > 1.0f) norm[i] = 1.0f;
+        out_q[i] = clamp_uint8(norm[i] * 255.0f);
+    }
+    return true;
+}
+
+void nn_dequantize_outputs_u8(
+    const uint8_t out_q[NN_OUTPUT_SIZE],
+    const nn_quant_params_t *qparams,
+    nn_output_t *out
+) {
+    if (!out) return;
+    clear_output(out);
+    if (!out_q || !qparams || !isfinite(qparams->act3_scale) || qparams->act3_scale <= 0.0f) {
+        return;
+    }
+
+    float scores[NN_OUTPUT_SIZE];
+    for (int i = 0; i < NN_OUTPUT_SIZE; i++) {
+        float v = ((float)out_q[i] - (float)qparams->act3_zp) * qparams->act3_scale;
+        if (!isfinite(v)) {
+            clear_output(out);
+            return;
+        }
+        if (v < 0.0f) v = 0.0f;
+        if (v > 1.0f) v = 1.0f;
+        scores[i] = v;
+    }
+
+    out->heat_score      = scores[0];
+    out->pollution_score = scores[1];
+    out->flood_score     = scores[2];
+    out->valid           = true;
+}

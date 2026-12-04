@@ -49,6 +49,21 @@ void nn_predict_int8(
     nn_output_t *out
 );
 
+/* Quantize 6 clinical/environmental features to uint8 [0..255] for ForgeFPGA NPU.
+ * Returns false if out_q is NULL or any feature is non-finite. */
+bool nn_quantize_inputs_u8(
+    float hr, float rmssd, float spo2,
+    float temp, float hum, float pm25,
+    uint8_t out_q[NN_INPUT_SIZE]
+);
+
+/* Dequantize 3 post-sigmoid uint8 codes returned by ForgeFPGA NPU into nn_output_t. */
+void nn_dequantize_outputs_u8(
+    const uint8_t out_q[NN_OUTPUT_SIZE],
+    const nn_quant_params_t *qparams,
+    nn_output_t *out
+);
+
 #ifdef __cplusplus
 }
 #endif

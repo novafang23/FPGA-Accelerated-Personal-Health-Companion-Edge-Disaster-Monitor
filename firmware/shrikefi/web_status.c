@@ -742,8 +742,13 @@ size_t web_status_json(const valor_status_t *s, char *buf, size_t cap) {
                             s->news2_rr_pts, s->news2_temp_pts) ||
         !json_append(buf, cap, &used, ",\"ssid\":", sizeof(",\"ssid\":") - 1) ||
         !json_append_string(buf, cap, &used, s->ssid ? s->ssid : "") ||
-        !json_append_format(buf, cap, &used, ",\"fpgahz\":%.0f,\"contact\":%s,\"up\":%lu}",
-                            (double)((s->fpga_clock_hz > 0.0f) ? s->fpga_clock_hz : 0.0f),
+        !json_append(buf, cap, &used, ",\"nnsrc\":", sizeof(",\"nnsrc\":") - 1) ||
+        !json_append_string(buf, cap, &used, s->nn_source ? s->nn_source : "NONE") ||
+        !json_append_format(buf, cap, &used,
+                            ",\"nnus\":%.1f,\"wdtok\":%s,\"fpgahz\":%.0f,\"contact\":%s,\"up\":%lu}",
+                            (double)((isfinite(s->nn_latency_us) && s->nn_latency_us > 0.0f) ? s->nn_latency_us : 0.0f),
+                            s->fpga_wdt_ok ? "true" : "false",
+                            (double)((isfinite(s->fpga_clock_hz) && s->fpga_clock_hz > 0.0f) ? s->fpga_clock_hz : 0.0f),
                             s->contact ? "true" : "false", (unsigned long)s->uptime_s)) {
         return 0;
     }

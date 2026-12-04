@@ -274,6 +274,32 @@ void disaster_assess_nn_int8(
     nn_output_t         *raw_out
 );
 
+/* Optional hardware-accelerator callback for INT8 inference (e.g. ForgeFPGA
+ * NPU over SPI). Must return true ONLY when *out is valid and CRC-verified;
+ * returning false triggers a transparent fallback to MCU nn_predict_int8(). */
+typedef bool (*disaster_nn_backend_fn)(
+    float        bpm,
+    float        rmssd,
+    float        spo2,
+    float        temp_c,
+    float        humidity_pct,
+    float        pm25,
+    nn_output_t *out,
+    void        *ctx
+);
+
+void disaster_assess_nn_int8_with_backend(
+    const hrv_state_t      *hrv,
+    float                   spo2,
+    float                   bpm,
+    const env_sensors_t    *env,
+    risk_assessment_t      *result,
+    nn_output_t            *raw_out,
+    disaster_nn_backend_fn  hw_backend,
+    void                   *hw_ctx,
+    bool                   *used_hw_backend
+);
+
 /* Clinical biomarker models.
  *
  * 1. Moran et al. (1998) Physiological Strain Index (PSI), scale [0.0, 10.0].

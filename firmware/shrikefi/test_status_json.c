@@ -228,11 +228,17 @@ int main(void) {
     s.psi_source = PSI_SRC_CORE;
     s.news2_hr_pts = 3; s.news2_spo2_pts = 3; s.news2_rr_pts = 3; s.news2_temp_pts = 2;
     s.fpga_clock_hz = 50000000.0f;
+    s.nn_source = "FPGA";
+    s.nn_latency_us = 129.2f;
+    s.fpga_wdt_ok = true;
     s.uptime_s = 999999;
     n = web_status_json(&s, buf, sizeof buf);
     ck(n > 0, "fully populated snapshot serialises");
     ck(json_valid(buf, &keys), "fully populated snapshot is valid JSON");
     ck(strstr(buf, "\"fpgahz\":50000000") != NULL, "fpgahz field serialised cleanly");
+    ck(strstr(buf, "\"nnsrc\":\"FPGA\"") != NULL, "nnsrc field serialised cleanly");
+    ck(strstr(buf, "\"nnus\":129.2") != NULL, "nnus field serialised cleanly");
+    ck(strstr(buf, "\"wdtok\":true") != NULL, "wdtok field serialised cleanly");
     printf("     (%zu bytes, %d keys)\n", n, keys);
 
     /* ---- 5. the specific malformations that shipped -------------------- */
