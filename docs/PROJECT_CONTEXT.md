@@ -35,10 +35,11 @@ contracts, and the honest list of what is *not* verified.
                ▼                      └───────────────────────────────┘
    ┌──────────────────────────────┐                  ▲
    │ Renesas ForgeFPGA SLG47910V  │                  │ mutex-protected
-   │  • 8-tap running-sum MAF     │                  │ shared state
-   │  • 4-state systolic peak det │──────────────────┘
-   │  • crest timestamp latch     │
-   │  1120 LUT5, 50 MHz internal  │
+   │  • 8-tap MAF + systolic FSM  │                  │ shared state
+   │  • Constant-time INT8 NPU    │──────────────────┘
+   │    (6→24→16→3, 2× BRAM)      │
+   │  • Autonomous ~2.52 s WDT    │
+   │  139/140 CLBs, 50 MHz OSC    │
    └──────────────────────────────┘
 ```
 
@@ -191,45 +192,42 @@ Partition table: `nvs 0x9000/0x6000`, `phy_init 0xF000/0x1000`,
 | File | Contents |
 |---|---|
 | `hardware/common/moving_average_8tap.v` | 8-tap running-sum boxcar, O(1), zero DSP |
-| `hardware/common/ppg_peak_detector.v` | 4-state systolic crest FSM + refractory + crest timestamp |
-| `hardware/shrikefi/forgefpga_ppg_top.v` | ShrikeFi top (vendor flow compiles the **inlined copy** of the shared sources) |
+| `hardware/common/ppg_peak_detector.v` | 4-state systolic crest FSM + refractory + configurable `TICK_SHIFT` prescaler (`16` on ForgeFPGA, `0` on Zynq) |
+| `hardware/common/nn_int8_accelerator.v` | Constant-time `6→24→16→3` INT8 TinyML NPU (0 DSP, 0 FPU, exact `6,460` cycles = `129.20 µs` @ 50 MHz, 2× BRAM + 64×8 LUTRAM) |
+| `hardware/common/sync_dpram_512x8.v` | Portable 512×8 synchronous dual-port BRAM model (active-LOW polarity matching SLG47910) |
+| `hardware/shrikefi/forgefpga_ppg_top.v` | ShrikeFi v2.0 3-in-1 top (SPI v2.0 router + PPG DSP + INT8 NPU + 4-bit LFSR watchdog); vendor flat source is generated via `gen_flat_source.py` |
 | `hardware/zynq/axi_ppg_accelerator.v` | AXI4-Lite wrapper for the Zynq baseline |
-| `hardware/shrikefi/spi_target.v` | SPI slave + `0xC3` IBI burst serializer |
+| `hardware/shrikefi/spi_target.v` | Mode 0 SPI slave with 2-stage SCK/SS/MOSI CDC synchronizers |
 
-⚠️ **Duplication trap:** the vendor flow compiles the inlined RTL inside
-`forgefpga_ppg_top.v`, *not* `hardware/common/*.v`. Editing the common file alone
-does not change the bitstream. Both copies carry warning headers; keep them in
-sync (or the bitstream silently describes different logic).
+⚠️ **Generated flat source:** the Renesas vendor toolchain compiles
+`hardware/shrikefi/forgefpga_project/ffpga/src/forgefpga_ppg_top.v`, generated
+from `hardware/shrikefi/forgefpga_ppg_top.v` + `hardware/common/*.v` by
+`python hardware/shrikefi/gen_flat_source.py`. CI fails if they drift.
 
-### 3.2 Crest detection rules
+### 3.2 Crest detection & v2.0 SPI command router
 
-- Arm requires `sample_in >= 120` (samples are centred on 120).
+- Arm requires `sample_in >= reg_threshold` (default `120`, runtime-programmable via `CMD 0xD0`).
 - `crest_fall_min = (peak_val > 48) ? (peak_val >> 2) : 6` → a 25 % drop from the
-  running peak. Because arming forces `peak_val >= 120`, the 6-count floor is
-  inactive in this build.
+  running peak to reject dicrotic notches.
 - `first_beat_seen` suppresses the first crest after reset so no spurious interval
   is emitted.
-- The 2026-11-02 change latches the **crest timestamp** (32-bit cycle counter
-  sampled at the crest), which is why FF count jumped by 64.
+- ForgeFPGA v2.0 uses `TICK_SHIFT=16` (1.31 ms/tick, 5.37 s range with wrap saturation) sharing one 28-bit `sys_cnt` prescaler with the 4-bit LFSR watchdog (`15 × 167.8 ms = 2.52 s` timeout → autonomous ~6 Hz fault strobe on LED `D12`).
+- CS-framed SPI v2.0 commands (`0xA0` status/magic `0x56`/`0x20`, `0xB0` BRAM burst write, `0xC0` NPU trigger, `0xC1` NPU result + cycle count + XOR-CRC, `0xD0` threshold) coexist cleanly with legacy 1-byte PPG samples and 5-byte `0xC3` IBI bursts.
 
-### 3.3 Published fit (2026-11-02, current)
+### 3.3 Published fit (2026-12-05, VALOR v2.0 current)
 
 | Resource | Value |
 |---|---|
-| CLB LUT5s | **533 / 1120 (47.59 %)** |
-| FFs | **367** (362 CLB + 5 IOB) |
-| CLBs | **118 / 140 (84.29 %)** — 22 free, **the binding constraint** |
-| BRAMs / PLLs | 0 / 8, 0 / 1 (uses internal OSC) |
-| Timing @ 50 MHz | **WNS +7.131 ns**, TNS 0, 0 failing endpoints of 1664 |
-| Achievable Fmax | **77.712 MHz** |
+| CLB LUT5s | **755 / 1120 (67.41 %)** (`691` logic + `64` distributed LUTRAM, `0` SRL16E) |
+| FFs | **443** (392 CLB + 51 IOB) |
+| CLBs | **139 / 140 (99.29 %)** — 1 free, **the binding constraint** |
+| Hard 4k BRAMs / PLLs | **2 / 8** (North bank `BRAM0` + `BRAM1`), **0 / 1** PLL (uses internal 50 MHz OSC) |
+| Timing @ 50 MHz | **WNS +4.789 ns**, TNS 0, 0 failing endpoints of 1,840 |
+| Achievable Fmax | **65.746 MHz** |
 
-Evidence: `hardware/shrikefi/synthesis_evidence/` (read its README — it tabulates
-every past fit so nobody quotes the wrong one). History: 342 → 363 → 362 → 535 →
-515 → 533 LUT5s.
+Evidence: `hardware/shrikefi/synthesis_evidence/` (`resource_utilization_v2_npu_2026-12-05.log` and `timing_summary_v2_npu_2026-12-05.log`). Read its README for the full superseded fit history (342 → 363 → 362 → 535 → 515 → 533 → 755 LUT5s).
 
-**CLB occupancy, not LUTs, is the real limit.** The crest-timestamp change cost 13
-CLBs for only 18 LUT5s. Assume any datapath widening needs a fitter run before you
-claim it fits.
+**CLB occupancy (`139 / 140`), not raw LUT count, is the binding limit.** Five RTL area-optimization passes (shared 20-bit commutative ALU, preloaded rounding, zero-adder Sigmoid & LUTRAM addressing, unified prescaler, 1-LUT2 LFSR watchdog) shrunk synthesis from 1,590 cells / 83 `CARRY4` to 933 cells / 35 `CARRY4` so the full 3-in-1 coprocessor fits with 1 CLB spare. Assume any further RTL addition requires a fitter run before claiming it fits.
 
 ### 3.4 Zynq baseline (verified, do not misstate)
 
@@ -243,13 +241,14 @@ target. Testbench `hardware/zynq/tb_ppg_system.v` — 6/6 self-checking tests.
 2. Stream `FPGA_bitstream_MCU.bin` (**46,408 bytes**) over SPI2 at 16 MHz in
    256-byte chunks. Nothing is read back, so this call cannot confirm delivery and
    failure is non-fatal.
-3. Runtime probe: send `0x55`, expect `0x00`. **`received 0x00` is the expected,
-   successful result** — not a failure. The proof the FPGA is alive is that it
-   drives MISO at all instead of leaving it floating.
-4. Regenerate derived artefacts with:
-   `python hardware/shrikefi/gen_flat_source.py --check` and
-   `python hardware/shrikefi/convert_bitstream.py --check`. Both must pass before
-   a fit or a flash is meaningful.
+3. Runtime v2.0 handshake: send `CMD 0xA0`, confirm magic `0x56` (`'V'`) and
+   version `0x20`, stream the 968-byte BRAM weight/Sigmoid image (`CMD 0xB0`),
+   and run a known-answer NPU parity check (`CMD 0xC0`/`0xC1` with XOR-CRC).
+4. Regenerate and verify derived artefacts with:
+   `python firmware/core/export_fpga_nn_weights.py --check`,
+   `python hardware/shrikefi/gen_flat_source.py --check`, and
+   `python hardware/shrikefi/convert_bitstream.py --check`. All three must pass
+   before a fit or a flash is meaningful.
 
 ---
 
@@ -325,7 +324,7 @@ firmware/shrikefi/       ESP32-specific
 | `cal <oral_ref_C>` | anchor the current skin reading to a reference thermometer |
 | `calstat` | print skin temp, thermal state, settled flag, stored calibration |
 | `selftest` | probe required I2C devices (OLED, MAX30102, MPU6050, BME280; TMP117 optional), listen for PMS5003/GNSS frames, chirp buzzer, check SW1 SOS button |
-| `nnbench` | run `nn_predict_int8()` 10,000 times with `esp_timer_get_time()` and print total/per-call microseconds |
+| `nnbench` | benchmark both the ForgeFPGA hardware NPU (exact 6,460 cycles + SPI round-trip) and MCU `nn_predict_int8()` with `esp_timer_get_time()`, printing parity and microseconds |
 
 `/cal` refuses unless `skin_thermal` reports `STABLE`.
 
@@ -442,10 +441,9 @@ bytes gzipped from 142,250 bytes of HTML). Flashing updates it. Regenerate with
 Editing the inline script requires recomputing **two** CSP hashes: the `<meta>`
 one *and* the `h_root` HTTP header hash.
 
-`/status.json`: **66 keys, 1,106 bytes worst case**, in a 1,536-byte static buffer
-(430 bytes headroom). Key groups: vitals (`hr`, `spo2`, `rr`, `sqi`, `rmssd`),
+`/status.json`: **69 keys** (incl. v2.0 accelerator telemetry `nnsrc`, `nnus`, `wdtok`), in a 1,536-byte static buffer. Key groups: vitals (`hr`, `spo2`, `rr`, `sqi`, `rmssd`),
 environment (`temp`, `hum`, `pm25`, `pressure`), `skintemp`/`skinsrc`/`skincal`/
-`coretemp`, `psi`/`aha`/`psisrc`, NEWS2 sub-scores, rule strings, `sos`, `loc`,
+`coretemp`, `psi`/`aha`/`psisrc`, NEWS2 sub-scores, rule strings, `nnsrc`/`nnus`/`wdtok`, `sos`, `loc`,
 `uptime`. All floats print `%.2f` — never `%+.2f`, which produces invalid JSON.
 
 ---
@@ -460,12 +458,12 @@ environment (`temp`, `hum`, `pm25`, `pressure`), `skintemp`/`skinsrc`/`skincal`/
 | INT8 parameters | **619 bytes** |
 | MACs | 576 |
 | Teacher agreement (FP32) | 88.47 % |
-| Teacher agreement (INT8, deployed) | 88.39 % |
-| Inference latency | **0.44 µs** on an x86-64 host at `-O2` |
+| Teacher agreement (INT8, deployed) | 88.39 % (FPGA NPU ↔ FP32 tier agreement: 99.19 %, mean err `0.002905`) |
+| FPGA NPU RTL latency | **129.20 µs** deterministic (exact `6,460` cycles @ nominal 50 MHz OSC; 0 DSP, 0 FPU) |
+| Host MCU inference latency | **0.44 µs** on an x86-64 host at `-O2` |
 | ESP32-S3 latency | **not measured** — `nnbench` console command landed in firmware, awaiting on-device serial capture |
 
-"Weights are INT8" ≠ "integer MAC unit": the kernel dequantises and multiplies in
-float on the SX's FPU.
+On the MCU fallback path, "weights are INT8" ≠ "integer MAC unit": the C fallback kernel dequantises and multiplies in single-precision float on the ESP32-S3's FPU. On the **ForgeFPGA hardware NPU**, all MACs, requantization shifts, ReLU clamps, and 256-byte Sigmoid lookups execute purely in integer/fixed-point RTL with **0 DSP and 0 FPU**.
 
 ### 7.2 Timing
 
@@ -508,7 +506,9 @@ python tools/check_doc_links.py               # every relative link resolves
 
 # RTL
 hardware/zynq/build_and_run.bat               # 6/6
-hardware/shrikefi/build_shrikefi_sim.bat      # 13/13
+hardware/shrikefi/build_shrikefi_sim.bat      # 26/26
+# Plus standalone NPU golden testbench (20/20):
+iverilog -o sim_nn.vvp hardware/common/tb_nn_int8_accelerator.v hardware/common/nn_int8_accelerator.v hardware/common/sync_dpram_512x8.v && vvp sim_nn.vvp
 ```
 
 CI (`.github/workflows/ci.yml`) runs: docs (numbers + links), Verilator lint,

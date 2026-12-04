@@ -10,16 +10,20 @@ SPI link protocol.
 
 1. Boots under FreeRTOS and brings up I2C (MAX30102 PPG + BME280 environment),
    UART (PMSA003 / PMS5003 particulate sensor) and the SSD1306 OLED.
-2. Configures the ForgeFPGA over **SPI2** from the bitstream embedded in
-   `forgefpga_bitstream.h` (`shrikefi_fpga_flash_init()`), so the FPGA is
-   programmed on every boot without an external programmer.
-3. Streams raw IR samples to the FPGA over the SPI link and reads back
-   `{beat_latched, filt_sample[6:0]}` — one 8-bit transaction per sample. There
-   is no interrupt pin: the beat is bit 7 of the reply. On a beat the FPGA also
-   queues a five-byte IBI burst (`0xC3` + 32-bit 50 MHz cycle count), which the
-   driver reads; the microsecond timer is only the fallback for older bitstreams.
+2. Configures the ForgeFPGA over **SPI2** from the v2.0 bitstream embedded in
+   `forgefpga_bitstream.h` (`shrikefi_fpga_flash_init()`), verifies the v2.0
+   magic/version (`CMD 0xA0` → `0x56` / `0x20`), uploads the 968-byte quantized
+   INT8 NPU weights/biases/Sigmoid LUT (`nn_fpga_bram_image.h`) into North-bank
+   `BRAM0` and `BRAM1` via `CMD 0xB0`, and confirms hardware parity.
+3. Streams raw IR samples to the FPGA over SPI2 (1 MHz, guarded by
+   `s_fpga_spi_mutex`) and reads back `{beat_latched, filt_sample[6:0]}` plus
+   five-byte `0xC3` crest-timestamp IBI bursts. During idle/no-finger windows,
+   periodic keepalive probes feed the FPGA's ~2.52 s autonomous watchdog.
 4. Runs the shared, hardware-agnostic algorithm core from `../core/`
-   (HRV, SpO2, mNEWS2 triage, INT8 TinyML multi-hazard model).
+   (HRV, SpO2, mNEWS2 triage, Moran PSI, Steadman HI, PM2.5 correction) and
+   dispatches the `6 → 24 → 16 → 3` INT8 TinyML inference to the ForgeFPGA NPU
+   (`CMD 0xC0` / `0xC1` with XOR-CRC), falling back transparently to the MCU
+   INT8 kernel (`nn_predict_int8()`) on any bus/CRC fault.
 5. Publishes telemetry over USB UART and WiFi/MQTT, and drives the OLED with an
    offline advisory.
 
@@ -28,7 +32,8 @@ SPI link protocol.
 | File | Purpose |
 |---|---|
 | `main_shrikefi.c` | FreeRTOS application: sensor task, link task, telemetry, OLED |
-| `shrikefi_link_driver.c/.h` | SPI2 link driver (8-bit frame, no command map) |
+| `shrikefi_link_driver.c/.h` | SPI2 link driver, bitstream programmer, v2.0 BRAM weight loader, NPU/WDT protocol + CRC |
+| `test_fpga_nn_bridge.c` | Host unit test suite (20/20) for SPI v2.0 framing, XOR-CRC, and MCU fallback |
 | `shrikefi_pinmap.h` | Single source of truth for every GPIO assignment |
 | `esp32_i2c_hal.c/.h` | ESP-IDF I2C HAL implementing the shared HAL interface |
 | `max30102.c/.h`, `bme280.c/.h`, `pms5003.c/.h` | Sensor drivers |
@@ -68,10 +73,9 @@ calls `shrikefi_fpga_flash_init()`, which programs the Renesas ForgeFPGA over
 ShrikeFi board the SPI link runs over internal PCB traces, so no jumper wires
 are needed for it.
 
-1. **The bitstream is up to date.** `forgefpga_bitstream.h` was regenerated from
-   `FPGA_bitstream_MCU.bin` (the 2026-09-07 build output) and verified
-   byte-for-byte: 46,408 bytes, zero differing bytes. See the firmware/FPGA note
-   at the end of this file for a caveat about how it is delivered.
+1. **The embedded v2.0 bitstream is current.** `forgefpga_bitstream.h` was regenerated from
+   `FPGA_bitstream_MCU.bin` (2026-12-05 VALOR v2.0 3-in-1 Coprocessor fit, SHA-256 `50e7e109…`)
+   and verified byte-for-byte: 46,408 bytes, zero differing bytes (`convert_bitstream.py --check` passes).
 2. **Find your COM port.** Device Manager → Ports (COM & LPT). The scripts default
    to `COM4`, which is what the board enumerated as when this was last verified;
    override with an argument, e.g. `build_and_flash.bat COM7` if it moved. If no
@@ -91,11 +95,11 @@ are needed for it.
    `launch_dashboard.bat` (or `run_dashboard.bat`) on the PC against the same COM
    port.
 
-### FPGA runtime evidence and recovery
+### FPGA runtime evidence, watchdog & recovery
 
-The onboard blue LED (D12) is driven by the FPGA from the same beat signal that MISO bit 7 carries back to the MCU. The LED pulses for detected beats, but a steady LED alone cannot distinguish absent contact, poor perfusion, a missed beat, or a stopped FPGA. The `0x55` startup probe returns a sensor-result byte (`0x00` before a beat) and is not a handshake. The weak-pull MISO test is only a line-level heuristic; a frozen FPGA can still hold a stable level.
+The onboard blue LED (`D12`, `PIN_7`) serves dual hardware roles: during normal operation it flashes on each detected systolic crest, and if the ESP32-S3 halts or stops sending SPI transactions for **> 2.52 s**, the FPGA's autonomous 4-bit XNOR LFSR watchdog overrides `D12` with a **~6 Hz distress strobe** driven purely by the internal 50 MHz oscillator.
 
-The firmware sends the embedded bitstream on every boot. It no longer attempts an automatic reflash based on the weak-pull test because that test cannot identify a stopped FPGA and could repeatedly interrupt PPG sampling. A `[FPGA ACCEL] Systolic crest detected!` event after real sensor contact is evidence that the FPGA design processed a sample. Without contact, peak detection remains unverified. If the design appears stuck despite clean contact and changing PPG input, inspect the SPI and power path; a full board power cycle is required to reset a ForgeFPGA that remains wedged across MCU resets.
+With VALOR v2.0, `CMD 0xA0` returns an explicit hardware magic/version handshake (`0x56` `'V'`, status byte `{4'b0101, wdt_sticky, wt_ok, busy, done}`, `0x20` v2.0), and boot runs a known-answer NPU self-test after uploading the 968-byte BRAM weight image (`CMD 0xB0`). Every NPU readout (`CMD 0xC1`) is verified by a running XOR-CRC; if CRC fails or the FPGA is unavailable, inference transparently falls back to the MCU INT8 kernel (`nnsrc="MCU"` in `/status.json`). Run `nnbench` and `selftest` in the serial console to inspect live FPGA vs. MCU timing and link health.
 
 ### Build configuration notes
 
@@ -111,8 +115,9 @@ console. Two things worth changing before a demo:
 
 ## FPGA delivery: how the bitstream reaches the FPGA
 
-**Bitstream is current.** `forgefpga_bitstream.h` matches the ForgeFPGA build
-output exactly. It was regenerated from `FPGA_bitstream_MCU.bin` (2026-09-07) with
+**Bitstream is current.** `forgefpga_bitstream.h` matches the ForgeFPGA v2.0 build
+output exactly. It was regenerated from `FPGA_bitstream_MCU.bin` (2026-12-05,
+SHA-256 `50e7e1092da37ad7b1698b307a173d70fd629e1eb84aa21f2138642201a4d438`) with
 `hardware/shrikefi/convert_bitstream.py` and verified byte-for-byte — 46,408
 bytes, 0 differing bytes, `forgefpga_bitstream_length = 46408`.
 
