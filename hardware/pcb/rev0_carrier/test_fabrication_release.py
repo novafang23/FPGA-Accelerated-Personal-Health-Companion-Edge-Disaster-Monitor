@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from build_fabrication_release import build_release, REPO_ROOT
+from build_fabrication_release import build_release, find_kicad_cli, REPO_ROOT
 from verify_manufacturing_release import (
     verify_firmware_pinmap_contract,
     verify_polarized_and_active_components,
@@ -23,6 +23,7 @@ from verify_manufacturing_release import (
 )
 
 
+@unittest.skipUnless(find_kicad_cli() is not None, "kicad-cli not installed on headless CI runner")
 class TestFabricationReleaseBuilder(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -99,7 +100,7 @@ class TestManufacturingVerificationSuite(unittest.TestCase):
         verify_dfm_capabilities()
 
     def test_stage_6_gerber_and_drill_archive(self):
-        verify_gerber_and_drill_archive()
+        verify_gerber_and_drill_archive(skip_cli_reexport=(find_kicad_cli() is None))
 
     def test_stage_7_ipcd356_and_step(self):
         verify_ipcd356_and_step()

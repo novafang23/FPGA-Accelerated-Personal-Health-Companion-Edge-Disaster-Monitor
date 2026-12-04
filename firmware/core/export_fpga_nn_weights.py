@@ -402,7 +402,7 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="Verify generated artifacts are up to date and pass accuracy gate.")
     args = parser.parse_args()
 
-    src_bytes = SRC_INC.read_bytes()
+    src_bytes = SRC_INC.read_bytes().replace(b"\r\n", b"\n")
     src_sha256 = hashlib.sha256(src_bytes).hexdigest()
 
     W1, W2, W3, b1, b2, b3, scales = parse_model(SRC_INC)
@@ -430,7 +430,7 @@ def main() -> int:
     if args.check:
         stale = []
         for path, expected in outputs:
-            if not path.exists() or path.read_text(encoding="utf-8") != expected:
+            if not path.exists() or path.read_text(encoding="utf-8").replace("\r\n", "\n") != expected:
                 stale.append(str(path))
         if stale:
             print("ERROR: Stale or missing FPGA NN artifacts:", ", ".join(stale), file=sys.stderr)

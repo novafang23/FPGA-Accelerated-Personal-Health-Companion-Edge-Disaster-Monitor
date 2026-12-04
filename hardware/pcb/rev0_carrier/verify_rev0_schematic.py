@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Automated ERC & Netlist Verifier for VALOR Rev 0 Carrier Schematic."""
 
+import argparse
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,6 +11,13 @@ import xml.etree.ElementTree as ET
 
 KICAD_CLI = Path(r"C:\Program Files\KiCad\10.0\bin\kicad-cli.exe")
 SCH_PATH = Path(__file__).resolve().parent / "valor-rev-0-carrier.kicad_sch"
+
+
+def find_kicad_cli() -> Path | None:
+    if KICAD_CLI.exists():
+        return KICAD_CLI
+    found = shutil.which("kicad-cli")
+    return Path(found) if found else None
 
 
 def check_pin_map(comp_pins: dict, ref: str, expected: dict, unconnected=()) -> list[str]:
@@ -38,9 +47,17 @@ def check_pin_map(comp_pins: dict, ref: str, expected: dict, unconnected=()) -> 
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Verify VALOR Rev 0 Carrier schematic")
+    parser.add_argument(
+        "--skip-kicad-cli-if-unavailable",
+        action="store_true",
+        help="Run structural schematic checks and skip kicad-cli ERC/netlist when kicad-cli is not installed",
+    )
+    args = parser.parse_args()
     failures: list[str] = []
 
-    if not KICAD_CLI.exists():
+    kicad_cli = find_kicad_cli()
+    if kicad_cli is None and not args.skip_kicad_cli_if_unavailable:
         print(f"FAIL: kicad-cli not found at {KICAD_CLI}", file=sys.stderr)
         return 1
     if not SCH_PATH.exists():
@@ -60,6 +77,14 @@ def main() -> int:
         if f'(reference "{exp_flg}")' not in sch_text:
             failures.append(f"Missing expected PWR_FLAG annotation '{exp_flg}' in {SCH_PATH.name}")
 
+    if kicad_cli is None:
+        if failures:
+            for item in failures:
+                print(f"FAIL: {item}", file=sys.stderr)
+            return 1
+        print("PASS: Schematic structural checks clean (kicad-cli unavailable; live ERC/netlist skipped).")
+        return 0
+
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp_path = Path(tmpdir)
         erc_rpt = tmp_path / "erc.rpt"
@@ -68,7 +93,7 @@ def main() -> int:
         # 2. Run kicad-cli sch erc
         erc_proc = subprocess.run(
             [
-                str(KICAD_CLI),
+                str(kicad_cli),
                 "sch",
                 "erc",
                 "--severity-all",
@@ -96,7 +121,7 @@ def main() -> int:
         # 3. Run kicad-cli sch export netlist --format kicadxml
         net_proc = subprocess.run(
             [
-                str(KICAD_CLI),
+                str(kicad_cli),
                 "sch",
                 "export",
                 "netlist",

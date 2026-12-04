@@ -321,6 +321,9 @@ def _strip_gerber_timestamps(text: str) -> list[str]:
 def verify_gerber_and_drill_archive(skip_cli_reexport: bool = False) -> None:
     """Stage 6: Verify VALOR-Rev0-Carrier-Gerbers.zip structure, drill hits, and freshness."""
     gerber_zip = HW_REL_DIR / "VALOR-Rev0-Carrier-Gerbers.zip"
+    if not gerber_zip.exists() and skip_cli_reexport:
+        print("[STAGE 6 SKIP] Gerber zip is gitignored and kicad-cli is unavailable on this runner")
+        return
     assert gerber_zip.exists(), f"Missing Gerber zip: {gerber_zip}"
 
     with zipfile.ZipFile(gerber_zip, "r") as zf:

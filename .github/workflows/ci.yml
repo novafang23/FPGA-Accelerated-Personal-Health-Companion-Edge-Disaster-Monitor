@@ -24,7 +24,7 @@ jobs:
         run: python3 tools/check_doc_links.py
       - name: Verify Rev 0 Carrier PCB & Manufacturing Release Package
         run: |
-          python3 hardware/pcb/rev0_carrier/verify_rev0_schematic.py
+          python3 hardware/pcb/rev0_carrier/verify_rev0_schematic.py --skip-kicad-cli-if-unavailable
           python3 hardware/pcb/rev0_carrier/verify_manufacturing_release.py --skip-kicad-cli-if-unavailable
           python3 hardware/pcb/rev0_carrier/test_fabrication_release.py
 
