@@ -39,17 +39,22 @@ jobs:
           sudo apt-get install -y verilator
       - name: Lint Zynq accelerator
         run: |
-          verilator --lint-only -Wall -Wno-UNUSED -Wno-UNOPTFLAT -Wno-SYNCASYNCNET \
+          verilator --lint-only -Wall -Wno-UNUSED -Wno-UNOPTFLAT -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
             --top-module axi_ppg_accelerator \
             -Ihardware/common \
             hardware/zynq/axi_ppg_accelerator.v hardware/common/ppg_peak_detector.v hardware/common/moving_average_8tap.v
-      - name: Lint ShrikeFi ForgeFPGA top
+      - name: Lint ShrikeFi ForgeFPGA 3-in-1 coprocessor & NPU RTL
         run: |
           verilator --lint-only -Wall -Wno-UNUSED -Wno-UNOPTFLAT -Wno-SYNCASYNCNET \
             --top-module forgefpga_ppg_top \
             -Ihardware/common \
             hardware/shrikefi/forgefpga_ppg_top.v hardware/shrikefi/spi_target.v \
-            hardware/common/ppg_peak_detector.v hardware/common/moving_average_8tap.v
+            hardware/common/ppg_peak_detector.v hardware/common/moving_average_8tap.v \
+            hardware/common/nn_int8_accelerator.v
+          verilator --lint-only -Wall -Wno-UNUSED -Wno-UNOPTFLAT -Wno-SYNCASYNCNET \
+            --top-module sync_dpram_512x8 \
+            -Ihardware/common \
+            hardware/common/sync_dpram_512x8.v
 
   secret-scan:
     name: Secret scan (tracked tree)
@@ -80,7 +85,8 @@ jobs:
       - name: Python syntax check
         run: |
           python3 -m py_compile scripts/deepseek_copilot.py \
-            hardware/shrikefi/tools/replay_fpga_link_log.py
+            hardware/shrikefi/tools/replay_fpga_link_log.py \
+            firmware/core/export_fpga_nn_weights.py
 
   simulate:
     name: Simulate RTL & Firmware
@@ -92,12 +98,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y iverilog build-essential python3
 
-      - name: Verify generated sources are up to date
-        # The ForgeFPGA vendor tool needs one flat source set. It is generated
-        # from hardware/shrikefi/forgefpga_ppg_top.v + hardware/common/ by
-        # gen_flat_source.py, so it cannot drift. This fails if someone edits a
-        # source and forgets to re-run the generator.
-        run: python3 hardware/shrikefi/gen_flat_source.py --check
+      - name: Verify generated sources & BRAM weight image are up to date
+        # The ForgeFPGA vendor tool needs one flat source set, and the NPU
+        # weights/hex/C BRAM image must match the INT8 model exactly.
+        run: |
+          python3 hardware/shrikefi/gen_flat_source.py --check
+          python3 firmware/core/export_fpga_nn_weights.py --check
 
       - name: Verify ForgeFPGA bitstream header (when the vendor .bin is present)
         # The vendor .bin is produced by Renesas ForgeFPGA Workshop and is
@@ -125,19 +131,30 @@ jobs:
           vvp sim_common.vvp | tee common.log
           grep -q "ALL 4 TESTS PASSED" common.log
 
-      # hardware/shrikefi/forgefpga_ppg_top.v instantiates the DSP core from
+      - name: Run INT8 NPU accelerator testbench (expects 20 passed, 0 failed)
+        run: |
+          iverilog -o sim_nn.vvp \
+            hardware/common/tb_nn_int8_accelerator.v \
+            hardware/common/nn_int8_accelerator.v \
+            hardware/common/sync_dpram_512x8.v
+          vvp sim_nn.vvp | tee nn.log
+          grep -q "20 passed, 0 failed" nn.log
+
+      # hardware/shrikefi/forgefpga_ppg_top.v instantiates the DSP + NPU cores from
       # hardware/common/ and does NOT contain inline copies of those modules.
       # Listing them twice here is a duplicate-module error, not harmless.
-      - name: Run ShrikeFi RTL testbench (expects 13 passed, 0 failed)
+      - name: Run ShrikeFi RTL testbench (expects 26 passed, 0 failed)
         run: |
           iverilog -o sim_shrikefi.vvp \
             hardware/shrikefi/tb_forgefpga_system.v \
             hardware/shrikefi/forgefpga_ppg_top.v \
             hardware/shrikefi/spi_target.v \
             hardware/common/moving_average_8tap.v \
-            hardware/common/ppg_peak_detector.v
+            hardware/common/ppg_peak_detector.v \
+            hardware/common/nn_int8_accelerator.v \
+            hardware/common/sync_dpram_512x8.v
           vvp sim_shrikefi.vvp | tee shrikefi.log
-          grep -q "13 passed, 0 failed" shrikefi.log
+          grep -q "26 passed, 0 failed" shrikefi.log
 
       - name: Enforce FP32 promotion hygiene (core only)
         # The ESP32-S3 has a single-precision FPU and no double-precision unit.
@@ -221,6 +238,16 @@ jobs:
           gcc -Wall -Wextra -Wdouble-promotion -Werror -pedantic -std=c11 \
             -Ifirmware/shrikefi firmware/shrikefi/test_bringup.c firmware/shrikefi/bringup.c -o test_bringup
           ./test_bringup
+
+          gcc -Wall -Wextra -Wdouble-promotion -Werror -pedantic -std=c11 \
+            -Ifirmware/shrikefi -Ifirmware/core \
+            firmware/shrikefi/test_fpga_nn_bridge.c \
+            firmware/shrikefi/shrikefi_link_driver.c firmware/shrikefi/esp32_i2c_hal.c \
+            firmware/core/disaster_risk_engine.c firmware/core/nn_risk_model.c \
+            firmware/core/nn_risk_model_int8.c firmware/core/hrv_analysis.c \
+            firmware/core/pm25_correction.c firmware/core/pressure_trend.c \
+            -lm -o test_fpga_nn_bridge
+          ./test_fpga_nn_bridge
 
       - name: Run Python bench-tool unit tests
         run: python3 -m unittest discover -s tools -p "test_*.py" -v

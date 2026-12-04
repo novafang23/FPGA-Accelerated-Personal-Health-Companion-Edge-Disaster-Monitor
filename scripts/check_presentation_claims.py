@@ -22,13 +22,13 @@ CANONICAL = {
     "ZYNQ_LUT": 185,
     "ZYNQ_FMAX": 69.45,
     "ZYNQ_WNS": 5.603,
-    "FORGEFPGA_LUT": 533,
+    "FORGEFPGA_LUT": 755,
     "FORGEFPGA_TOTAL_LUT": 1120,
-    "FORGEFPGA_FF": 367,
-    "FORGEFPGA_CLB": 118,
+    "FORGEFPGA_FF": 443,
+    "FORGEFPGA_CLB": 139,
     "FORGEFPGA_TOTAL_CLB": 140,
-    "FORGEFPGA_FMAX": 77.712,
-    "FORGEFPGA_WNS": 7.131,
+    "FORGEFPGA_FMAX": 65.746,
+    "FORGEFPGA_WNS": 4.789,
     "INT8_PARAMS": 619,
     "INT8_MACS": 576,
     "TEACHER_AGREE": 88.39,
@@ -267,11 +267,20 @@ def main():
     for df in doc_files:
         check_markdown_file(df)
 
-    # 2. Check PPTX decks
+    # 2. Check PPTX decks (only tracked decks unless explicitly passed via --pptx;
+    # gitignored local scratch decks are not part of the published repo)
     if explicit_pptx:
         decks = explicit_pptx
     else:
-        decks = glob.glob("submission/*.pptx") + glob.glob("docs/presentation/*.pptx")
+        try:
+            import subprocess
+            out = subprocess.run(
+                ["git", "ls-files", "-z", "--", "*.pptx"],
+                capture_output=True, check=True, timeout=30,
+            ).stdout
+            decks = [p for p in out.decode("utf-8").split("\0") if p]
+        except (OSError, subprocess.SubprocessError):
+            decks = glob.glob("submission/*.pptx") + glob.glob("docs/presentation/*.pptx")
 
     print(f"Scanning {len(decks)} presentation deck(s)...")
     for d in decks:
