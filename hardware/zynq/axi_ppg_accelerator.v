@@ -113,13 +113,15 @@ module axi_ppg_accelerator #(
         .REFRACTORY_CYC (REFRACTORY_CYC),
         .DEFAULT_THRESH (8'd120)
     ) u_peak_det (
-        .clk           (s_axi_aclk),
-        .rst_n         (s_axi_aresetn),
-        .sample_valid  (red_filter_valid),
-        .sample_in     (red_filtered),
-        .dyn_threshold (reg_threshold),
-        .beat_detected (hw_beat_pulse),
-        .ibi_cycles    (hw_ibi_cycles)
+        .clk            (s_axi_aclk),
+        .rst_n          (s_axi_aresetn),
+        .sample_valid   (red_filter_valid),
+        .sample_in      (red_filtered),
+        .dyn_threshold  (reg_threshold),
+        .beat_detected  (hw_beat_pulse),
+        .ibi_cycles     (hw_ibi_cycles),
+        .wdt_tick_pulse (),
+        .wdt_blink_sq   ()
     );
 
     // Write Execute Flag

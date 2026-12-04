@@ -1,0 +1,46 @@
+####   Resource Utilization Report   ####
+
+    Top level module name: forgefpga_ppg_top
+
+    Resource usage:
+
+        CLB LUT5s:    755/1120 (67.41%)
+            Lut5:                          691 (61.70%)
+            Lut5 for Shift-register:       0 (0.00%)
+            Lut5 for Distributed memory:   64 (20.00%)
+
+        FFs:    443
+        CLB FFs: 392/1120 (35.00%)
+        IOB FFs: 51/736 (6.93%)
+
+        CLBs:      139/140 (99.29%)
+        Tiles:     1/1 (100.00%)
+
+        RTL Input ports:     20 
+        RTL Output ports:    69 
+        GPIOs:               5/19 (26.32%)
+
+        PLLs:        0/1 (0.00%)
+        OSCs:        1/1 (100.00%)
+        4k BRAMs:    2/8 (25.00%)
+
+        1 Clock
+           Clock 0: net     2, clk, Fanout: 145 CLBs
+           Total 1 unique clocks
+
+####   Resource Utilization Complete   ####
+
+TILE-REQ:		0		0		0		1
+
+### Total FPGA resources from current floorplan: ###
+                       184 IOBs
+                       140 Logic 6-LUT CLBs
+                              40 CLBs support RAM/SR
+
+Usage of Logic CLBs is 99.3%.
+    Logic-Memory CLB for RAM/Shift-Register is 20.0%.
+Usage of LUTs is 97.0%.
+    dual-LUTs is 25.5%.
+Usage of FF is 54.1%.
+    dual-FF is 15.9%.
+Usage of IO CLB is 21.7%.

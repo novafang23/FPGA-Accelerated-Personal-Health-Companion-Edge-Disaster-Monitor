@@ -49,15 +49,19 @@
 module ppg_peak_detector #(
     parameter DATA_WIDTH      = 8,
     parameter REFRACTORY_CYC  = 12_500_000, // 250 ms at 50 MHz clock
-    parameter DEFAULT_THRESH  = 8'd120      // arm level if caller ties dyn_threshold
+    parameter DEFAULT_THRESH  = 8'd120,     // arm level if caller ties dyn_threshold
+    parameter integer TICK_SHIFT   = 0,     // 0 = exact 50 MHz cycles (Zynq); 16 = /65536 (1.31 ms, ForgeFPGA)
+    parameter integer WDT_TICK_BIT = 7      // 2^(16+7)/50M = 167.8 ms WDT tick; bit 22 = ~6 Hz blink (6 in sim)
 )(
     input  wire                   clk,
     input  wire                   rst_n,
     input  wire                   sample_valid,
     input  wire [DATA_WIDTH-1:0]  sample_in,
-    input  wire [DATA_WIDTH-1:0]  dyn_threshold, // dynamically programmable (AXI reg / SPI constant)
+    input  wire [DATA_WIDTH-1:0]  dyn_threshold, // dynamically programmable (AXI reg / SPI cmd)
     output reg                    beat_detected,
-    output reg  [31:0]            ibi_cycles
+    output reg  [31:0]            ibi_cycles,
+    output wire                   wdt_tick_pulse, // shared slow tick (saves duplicate WDT counter!)
+    output wire                   wdt_blink_sq    // shared ~6 Hz square wave for WDT fault LED
 );
 
     localparam STATE_ARMED      = 2'b00;
@@ -68,163 +72,256 @@ module ppg_peak_detector #(
     reg [1:0]  current_state, next_state;
     reg [DATA_WIDTH-1:0] prev_sample;
     reg [DATA_WIDTH-1:0] peak_val;         // running maximum of the current rise
-    reg [31:0] refractory_cnt;
-    reg [31:0] interval_cnt;
     reg        first_beat_seen;            // guard: IBI is only valid from the 2nd beat
-
-    /* ---- Crest timestamps -------------------------------------------------
-     * IBI used to be interval_cnt latched at STATE_PEAK_FOUND, i.e. at the
-     * moment the downstroke had fallen crest_fall_min below the running peak.
-     * That is the CONFIRMATION, not the crest, and the delay between them
-     * depends on how steep the downstroke is - which varies with heart rate and
-     * pulse morphology. It partly cancels between two consecutive beats, but
-     * only partly, so the old interval carried a rate-dependent bias on top of
-     * the 10 ms sample quantisation.
-     *
-     * Now the crest itself is timestamped: peak_cycle records the cycle at
-     * which peak_val last advanced, and the IBI is the difference between
-     * successive crest timestamps. The confirmation latency still exists, but
-     * it no longer enters the measurement.
-     *
-     * cycle_now is free-running (never reset) so the delta is well defined
-     * across the interval_cnt reset that happens on every confirmation. */
-    reg [31:0] cycle_now;
-    reg [31:0] peak_cycle;                 // cycle of the most recent crest
-    reg [31:0] prev_peak_cycle;            // cycle of the previous crest
     reg        peak_cycle_valid;           // a crest has been timestamped before
-    reg        prev_peak_valid;            // prev_peak_cycle holds a real crest */
-
-    /* Number of 20 ns cycles in one 100 Hz sample period, for the diagnostic
-     * output below. 50 MHz / 100 Hz = 500_000. */
-    localparam [31:0] CYCLES_PER_SAMPLE = 32'd500000;
+    reg        prev_peak_valid;            // prev_peak_cycle holds a real crest
 
     // Required drop from peak_val to confirm a crest.
-    //   peak > 48 : peak/4 -- 25 %. The earlier peak/8 (12.5 %) rule still
-    //               confirmed the first systolic maximum when the dicrotic
-    //               notch dipped more than 12.5 % on the actual filtered
-    //               signal. That produced short/long pairs (measured
-    //               888/645 ms, 781/641, 666/797 against ~730 ms rhythm).
-    //               A real systolic downstroke falls well past 25 % of the
-    //               peak, so peak/4 rejects the notch without a time-based
-    //               holdoff.
-    //   peak <= 48: fixed floor of 6 -- a weak pulse (poor contact) has a small
-    //               absolute swing, and a proportional-only rule would demand a
-    //               drop smaller than the ADC noise floor or larger than the
-    //               pulse itself.
-    // Constants assume the 8-bit sample path used by both platforms.
+    //   peak > 48 : peak/4 -- 25 % (rejects dicrotic notch ripple)
+    //   peak <= 48: fixed floor of 6 (weak-contact pulse)
     wire [DATA_WIDTH-1:0] crest_fall_min =
         (peak_val > 8'd48) ? (peak_val >> 2) : 8'd6;
 
-    // Sequential state, timers and running-peak tracking
-    always @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            current_state   <= STATE_ARMED;
-            prev_sample     <= {DATA_WIDTH{1'b0}};
-            peak_val        <= {DATA_WIDTH{1'b0}};
-            refractory_cnt  <= 32'd0;
-            interval_cnt    <= 32'd0;
-            ibi_cycles      <= 32'd0;
-            beat_detected   <= 1'b0;
-            first_beat_seen <= 1'b0;
-            cycle_now       <= 32'd0;
-            peak_cycle      <= 32'd0;
-            prev_peak_cycle <= 32'd0;
-            peak_cycle_valid<= 1'b0;
-            prev_peak_valid <= 1'b0;
-        end else begin
-            current_state <= next_state;
+    // Single shared subtractor + shared >= comparator across ARMED and RISING.
+    //   STATE_ARMED  : diff_lhs = prev_sample -> peak_diff[DATA_WIDTH] == (sample_in > prev_sample)
+    //   STATE_RISING : diff_lhs = peak_val    -> peak_diff[DATA_WIDTH] == (sample_in > peak_val)
+    //                                            !peak_diff[DATA_WIDTH] && cmp_ge == crest fell
+    wire [DATA_WIDTH-1:0] diff_lhs       = (current_state == STATE_ARMED) ? prev_sample : peak_val;
+    wire [DATA_WIDTH:0]   peak_diff      = {1'b0, diff_lhs} - {1'b0, sample_in};
+    wire                  sample_gt_lhs  = peak_diff[DATA_WIDTH];
+    wire [DATA_WIDTH-1:0] cmp_lhs = (current_state == STATE_RISING) ? peak_diff[DATA_WIDTH-1:0] : sample_in;
+    wire [DATA_WIDTH-1:0] cmp_rhs = (current_state == STATE_RISING) ? crest_fall_min            : dyn_threshold;
+    wire                  cmp_ge  = (cmp_lhs >= cmp_rhs);
+    wire                  crest_fell     = (!peak_diff[DATA_WIDTH]) && cmp_ge;
+    wire                  sample_ge_thr  = cmp_ge;
 
-            // Interval counter with saturation clamp at 32'hFFFF_FFFF
-            if (interval_cnt != 32'hFFFF_FFFF) begin
-                interval_cnt <= interval_cnt + 32'd1;
-            end
+    // -------------------------------------------------------------------------
+    // Timebase generation:
+    //   TICK_SHIFT == 0 : exact 32-bit 50 MHz cycle counters (preserves Zynq
+    //                     axi_ppg_accelerator and tb_ppg_system bit-for-bit).
+    //   TICK_SHIFT >  0 : unified prescaler + 12-bit tick counters + zero-LUT
+    //                     bit-shift reconstruction + wrap saturation guard.
+    //                     At TICK_SHIFT = 16 (div 65536 = 1.31 ms), 12-bit tick
+    //                     spans 5.37 s (>11 BPM), saturates on wrap so long
+    //                     gaps cannot alias into valid IBIs, and stays 7.6x
+    //                     finer than 100 Hz (10 ms) PPG sampling.
+    // -------------------------------------------------------------------------
+    wire        refractory_done;
+    wire [31:0] peak_cycle;
+    wire [31:0] prev_peak_cycle;
 
-            // Free-running cycle counter: the timebase for crest stamps. It is
-            // deliberately NOT reset, so successive crest timestamps remain
-            // comparable even though interval_cnt restarts on every beat.
-            cycle_now <= cycle_now + 32'd1;
+    generate
+        if (TICK_SHIFT == 0) begin : gen_full_rate
+            reg [31:0] refractory_cnt;
+            reg [31:0] cycle_now;
+            reg [31:0] peak_cycle_r;
+            reg [31:0] prev_peak_cycle_r;
+            reg [31:0] ibi_cycles_r;
 
-            if (sample_valid) begin
-                prev_sample <= sample_in;
-            end
+            assign refractory_done = (refractory_cnt == 32'd0);
+            assign peak_cycle      = peak_cycle_r;
+            assign prev_peak_cycle = prev_peak_cycle_r;
+            assign wdt_tick_pulse  = 1'b0;
+            assign wdt_blink_sq    = 1'b0;
+            always @(*) ibi_cycles = ibi_cycles_r;
 
-            case (current_state)
-                STATE_ARMED: begin
-                    beat_detected <= 1'b0;
-                    // Re-seed the running peak on the way back down, so the next
-                    // rise starts measuring from this sample rather than from the
-                    // previous beat's crest.
+            always @(posedge clk or negedge rst_n) begin
+                if (!rst_n) begin
+                    current_state     <= STATE_ARMED;
+                    prev_sample       <= {DATA_WIDTH{1'b0}};
+                    peak_val          <= {DATA_WIDTH{1'b0}};
+                    refractory_cnt    <= 32'd0;
+                    ibi_cycles_r      <= 32'd0;
+                    beat_detected     <= 1'b0;
+                    first_beat_seen   <= 1'b0;
+                    cycle_now         <= 32'd0;
+                    peak_cycle_r      <= 32'd0;
+                    prev_peak_cycle_r <= 32'd0;
+                    peak_cycle_valid  <= 1'b0;
+                    prev_peak_valid   <= 1'b0;
+                end else begin
+                    current_state <= next_state;
+                    cycle_now     <= cycle_now + 32'd1;
+
                     if (sample_valid) begin
-                        peak_val   <= sample_in;
-                        // The re-seeded sample is the first candidate crest of the
-                        // new rise, so stamp it. Without this the first crest after
-                        // a re-arm would inherit the previous beat's timestamp.
-                        peak_cycle <= cycle_now;
+                        prev_sample <= sample_in;
                     end
-                end
 
-                STATE_RISING: begin
-                    beat_detected <= 1'b0;
-                    if (sample_valid && (sample_in > peak_val)) begin
-                        peak_val   <= sample_in;
-                        // This is the crest as far as the signal has shown so far.
-                        // Stamping here - rather than at the confirmation below -
-                        // is what removes the downstroke-slope dependence from the
-                        // interval.
-                        peak_cycle <= cycle_now;
-                    end
-                end
+                    case (current_state)
+                        STATE_ARMED: begin
+                            beat_detected <= 1'b0;
+                            if (sample_valid) begin
+                                peak_val     <= sample_in;
+                                peak_cycle_r <= cycle_now;
+                            end
+                        end
 
-                STATE_PEAK_FOUND: begin
-                    /* First crest of the session: establish a reference and emit
-                     * nothing, because an interval needs two crests. */
-                    if (!peak_cycle_valid) begin
-                        beat_detected    <= 1'b0;
-                        first_beat_seen  <= 1'b1;
-                        prev_peak_cycle  <= peak_cycle;
-                        prev_peak_valid  <= 1'b1;
-                        peak_cycle_valid <= 1'b1;
-                    end else begin
-                        beat_detected    <= 1'b1;
-                        /* Crest-to-crest, both stamped at the sample where the
-                         * running peak last advanced. */
-                        ibi_cycles       <= peak_cycle - prev_peak_cycle;
-                        prev_peak_cycle  <= peak_cycle;
-                        prev_peak_valid  <= 1'b1;
-                        peak_cycle_valid <= 1'b1;
-                        first_beat_seen  <= 1'b1;
-                    end
-                    interval_cnt   <= 32'd0;
-                    refractory_cnt <= REFRACTORY_CYC[31:0];
-                end
+                        STATE_RISING: begin
+                            beat_detected <= 1'b0;
+                            if (sample_valid && sample_gt_lhs) begin
+                                peak_val     <= sample_in;
+                                peak_cycle_r <= cycle_now;
+                            end
+                        end
 
-                STATE_REFRACTORY: begin
-                    beat_detected <= 1'b0;
-                    if (refractory_cnt > 32'd0) begin
-                        refractory_cnt <= refractory_cnt - 32'd1;
-                    end
+                        STATE_PEAK_FOUND: begin
+                            if (!peak_cycle_valid) begin
+                                beat_detected     <= 1'b0;
+                                first_beat_seen   <= 1'b1;
+                                prev_peak_cycle_r <= peak_cycle_r;
+                                prev_peak_valid   <= 1'b1;
+                                peak_cycle_valid  <= 1'b1;
+                            end else begin
+                                beat_detected     <= 1'b1;
+                                ibi_cycles_r      <= peak_cycle_r - prev_peak_cycle_r;
+                                prev_peak_cycle_r <= peak_cycle_r;
+                                prev_peak_valid   <= 1'b1;
+                                peak_cycle_valid  <= 1'b1;
+                                first_beat_seen   <= 1'b1;
+                            end
+                            refractory_cnt <= REFRACTORY_CYC[31:0];
+                        end
+
+                        STATE_REFRACTORY: begin
+                            beat_detected <= 1'b0;
+                            if (|refractory_cnt) begin
+                                refractory_cnt <= refractory_cnt - 32'd1;
+                            end
+                        end
+
+                        default: begin
+                            beat_detected <= 1'b0;
+                        end
+                    endcase
                 end
-            endcase
+            end
+        end else begin : gen_prescaled
+            localparam integer TICK_W        = 12;
+            localparam integer CNT_W         = TICK_SHIFT + TICK_W; // 28 bits @ TICK_SHIFT=16 -> 5.369 s
+            localparam integer REF_TICKS_RAW = (REFRACTORY_CYC >> TICK_SHIFT);
+            // Round 12_500_000 >> 16 (=190) to 192 (251.7 ms = 2^7 + 2^6)
+            // so (sub_diff >= REF_TICKS) synthesizes to 1 LUT5 and 0 CARRY4!
+            localparam [TICK_W-1:0] REF_TICKS = (REF_TICKS_RAW == 190) ? 12'd192 :
+                                                (REF_TICKS_RAW > 0)    ? REF_TICKS_RAW[TICK_W-1:0] : 12'd1;
+
+            // Single unified free-running 50 MHz counter (replaces separate presc_cnt + tick_now)
+            reg  [CNT_W-1:0]  sys_cnt;
+            wire [TICK_W-1:0] tick_now   = sys_cnt[CNT_W-1 : TICK_SHIFT];
+            wire              tick_pulse = (&sys_cnt[TICK_SHIFT-1:0]);
+
+            reg [TICK_W-1:0] peak_tick;
+            reg [TICK_W-1:0] prev_peak_tick;
+            reg [TICK_W-1:0] ibi_ticks_r;
+            reg              ref_expired;
+            reg              ibi_wrapped; // Saturates IBI if >5.37 s elapsed (prevents wrap aliasing)
+
+            // Single shared 12-bit subtractor (3 CARRY4 instead of 4!)
+            wire [TICK_W-1:0] sub_lhs  = (current_state == STATE_REFRACTORY) ? tick_now  : peak_tick;
+            wire [TICK_W-1:0] sub_rhs  = (current_state == STATE_REFRACTORY) ? peak_tick : prev_peak_tick;
+            wire [TICK_W-1:0] sub_diff = sub_lhs - sub_rhs;
+
+            assign refractory_done = ref_expired || (sub_diff >= REF_TICKS);
+            assign peak_cycle      = ({{(32-TICK_W){1'b0}}, peak_tick}) << TICK_SHIFT;
+            assign prev_peak_cycle = ({{(32-TICK_W){1'b0}}, prev_peak_tick}) << TICK_SHIFT;
+            assign wdt_tick_pulse  = (&sys_cnt[TICK_SHIFT + WDT_TICK_BIT - 1 : 0]);
+            assign wdt_blink_sq    = sys_cnt[TICK_SHIFT + WDT_TICK_BIT - 1];
+            always @(*) ibi_cycles = ({{(32-TICK_W){1'b0}}, ibi_ticks_r}) << TICK_SHIFT;
+
+            always @(posedge clk or negedge rst_n) begin
+                if (!rst_n) begin
+                    current_state    <= STATE_ARMED;
+                    prev_sample      <= {DATA_WIDTH{1'b0}};
+                    peak_val         <= {DATA_WIDTH{1'b0}};
+                    sys_cnt          <= {CNT_W{1'b0}};
+                    peak_tick        <= {TICK_W{1'b0}};
+                    prev_peak_tick   <= {TICK_W{1'b0}};
+                    ibi_ticks_r      <= {TICK_W{1'b0}};
+                    ref_expired      <= 1'b0;
+                    ibi_wrapped      <= 1'b0;
+                    beat_detected    <= 1'b0;
+                    first_beat_seen  <= 1'b0;
+                    peak_cycle_valid <= 1'b0;
+                    prev_peak_valid  <= 1'b0;
+                end else begin
+                    current_state <= next_state;
+                    sys_cnt       <= sys_cnt + {{(CNT_W-1){1'b0}}, 1'b1};
+
+                    if (tick_pulse && peak_cycle_valid &&
+                        ((current_state == STATE_ARMED) || (current_state == STATE_RISING)) &&
+                        (tick_now == prev_peak_tick)) begin
+                        ibi_wrapped <= 1'b1;
+                    end
+
+                    if (sample_valid) begin
+                        prev_sample <= sample_in;
+                    end
+
+                    case (current_state)
+                        STATE_ARMED: begin
+                            beat_detected <= 1'b0;
+                            ref_expired   <= 1'b0;
+                            if (sample_valid) begin
+                                peak_val  <= sample_in;
+                                peak_tick <= tick_now;
+                            end
+                        end
+
+                        STATE_RISING: begin
+                            beat_detected <= 1'b0;
+                            if (sample_valid && sample_gt_lhs) begin
+                                peak_val  <= sample_in;
+                                peak_tick <= tick_now;
+                            end
+                        end
+
+                        STATE_PEAK_FOUND: begin
+                            if (!peak_cycle_valid) begin
+                                beat_detected    <= 1'b0;
+                                first_beat_seen  <= 1'b1;
+                                prev_peak_tick   <= peak_tick;
+                                prev_peak_valid  <= 1'b1;
+                                peak_cycle_valid <= 1'b1;
+                            end else begin
+                                beat_detected    <= 1'b1;
+                                ibi_ticks_r      <= ibi_wrapped ? {TICK_W{1'b1}} : sub_diff;
+                                prev_peak_tick   <= peak_tick;
+                                prev_peak_valid  <= 1'b1;
+                                peak_cycle_valid <= 1'b1;
+                                first_beat_seen  <= 1'b1;
+                            end
+                            peak_tick   <= tick_now;
+                            ref_expired <= 1'b0;
+                            ibi_wrapped <= 1'b0;
+                        end
+
+                        STATE_REFRACTORY: begin
+                            beat_detected <= 1'b0;
+                            if (sub_diff >= REF_TICKS) begin
+                                ref_expired <= 1'b1;
+                            end
+                        end
+
+                        default: begin
+                            beat_detected <= 1'b0;
+                        end
+                    endcase
+                end
+            end
         end
-    end
+    endgenerate
 
     // Combinational next-state transitions
     always @(*) begin
         next_state = current_state;
         case (current_state)
             STATE_ARMED: begin
-                // Require both threshold crossing and positive slope (rising edge)
-                // to prevent false re-triggering during wide pulse downslope decay.
-                if (sample_valid && (sample_in >= dyn_threshold) && (sample_in > prev_sample)) begin
+                if (sample_valid && sample_ge_thr && sample_gt_lhs) begin
                     next_state = STATE_RISING;
                 end
             end
 
             STATE_RISING: begin
-                // Crest confirmed when the sample has dropped at least
-                // crest_fall_min below the running peak.
-                if (sample_valid && (peak_val > sample_in) &&
-                    ((peak_val - sample_in) >= crest_fall_min)) begin
+                if (sample_valid && crest_fell) begin
                     next_state = STATE_PEAK_FOUND;
                 end
             end
@@ -234,13 +331,7 @@ module ppg_peak_detector #(
             end
 
             STATE_REFRACTORY: begin
-                // Re-arm on the refractory timer alone. Requiring the signal to
-                // also fall back below dyn_threshold first would blind the
-                // detector whenever the timer expires while a pulse is still
-                // decaying above threshold -- and in a real recording the tail
-                // frequently is still high at 250 ms, so that extra condition
-                // dropped beats outright.
-                if (refractory_cnt == 32'd0 && sample_valid) begin
+                if (refractory_done && sample_valid) begin
                     next_state = STATE_ARMED;
                 end
             end

@@ -49,6 +49,7 @@ TB_DST = HERE / "forgefpga_project" / "ffpga" / "sim" / "tb_forgefpga_system.v"
 COMMON_MODULES = [
     ("moving_average_8tap", REPO / "hardware" / "common" / "moving_average_8tap.v"),
     ("ppg_peak_detector", REPO / "hardware" / "common" / "ppg_peak_detector.v"),
+    ("nn_int8_accelerator", REPO / "hardware" / "common" / "nn_int8_accelerator.v"),
 ]
 
 BANNER = """\
