@@ -95,6 +95,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Icarus Verilog, GCC & Python
         run: |
+          echo "::add-matcher::.github/gcc-matcher.json"
           sudo apt-get update
           sudo apt-get install -y iverilog build-essential python3
 

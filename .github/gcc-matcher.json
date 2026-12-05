@@ -1,0 +1,39 @@
+{
+  "problemMatcher": [
+    {
+      "owner": "gcc",
+      "pattern": [
+        {
+          "regexp": "^([^:\\s]+):(\\d+):(\\d+):\\s+(warning|error|fatal error):\\s+(.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
+        }
+      ]
+    },
+    {
+      "owner": "gcc-linker",
+      "pattern": [
+        {
+          "regexp": "^([^:\\s]+):(?:(\\d+):)?\\s*(undefined reference to .*|multiple definition of .*)$",
+          "file": 1,
+          "line": 2,
+          "message": 3
+        }
+      ]
+    },
+    {
+      "owner": "c-assert",
+      "pattern": [
+        {
+          "regexp": "^[^:]+:\\s+([^:\\s]+):(\\d+):\\s+([^:]+:\\s+Assertion .* failed\\.)$",
+          "file": 1,
+          "line": 2,
+          "message": 3
+        }
+      ]
+    }
+  ]
+}
