@@ -174,7 +174,7 @@ jobs:
             firmware/core/ppg_baseline_rr.c firmware/shrikefi/web_status.c \
             firmware/core/skin_thermal.c firmware/core/fpga_clock_est.c
 
-      - name: Build & run firmware unit tests (incl. FP32 vs INT8 parity)
+      - name: Run core firmware unit tests (test_engine: FP32 vs INT8 parity)
         run: |
           gcc -Wall -Wextra -Werror -pedantic -std=c11 \
             -Ifirmware/core -Ifirmware/zynq -Ifirmware/shrikefi \
@@ -189,16 +189,18 @@ jobs:
             firmware/shrikefi/skin_calib.c \
             -lm -o test_engine
           ./test_engine
+
+      - name: Run fall-detection & GNSS NMEA unit tests
+        run: |
           gcc -Wall -Wextra -Werror -pedantic -std=c11 \
             -Ifirmware/shrikefi firmware/shrikefi/test_fall_detect.c firmware/shrikefi/fall_detect.c -lm -o test_fall
           ./test_fall
           gcc -Wall -Wextra -Werror -pedantic -std=c11 \
             -Ifirmware/shrikefi firmware/shrikefi/test_gps_l89hs.c firmware/shrikefi/gnss_nmea.c firmware/shrikefi/gps_l89hs.c -lm -o test_gnss
           ./test_gnss
-          gcc -Wall -Wextra -Werror -pedantic -Wdouble-promotion -std=c11 \
-            -Ifirmware/core -Ifirmware/shrikefi \
-            -fsyntax-only firmware/core/skin_thermal.c
 
+      - name: Run ShrikeFi host integration test (shrikefi_host)
+        run: |
           gcc -Wall -Wextra -Werror -pedantic -std=c11 \
             -Ifirmware/shrikefi -Ifirmware/core \
             firmware/shrikefi/main_shrikefi.c firmware/shrikefi/shrikefi_link_driver.c \
@@ -216,29 +218,29 @@ jobs:
             -lm -o shrikefi_host
           ./shrikefi_host
 
+      - name: Run status JSON, thermal, SpO2, FPGA clock & bring-up unit tests
+        run: |
           gcc -Wall -Wextra -Werror -pedantic -std=c11 \
             -Ifirmware/shrikefi -Ifirmware/core \
             firmware/shrikefi/test_status_json.c firmware/shrikefi/web_status.c \
             firmware/shrikefi/location.c firmware/shrikefi/sos.c firmware/shrikefi/skin_calib.c \
             -lm -o test_status_json
           ./test_status_json
-
           gcc -Wall -Wextra -Wdouble-promotion -Werror -pedantic -std=c11 \
             -Ifirmware/core firmware/core/test_skin_thermal.c firmware/core/skin_thermal.c -lm -o test_skin_thermal
           ./test_skin_thermal
-
           gcc -Wall -Wextra -Wdouble-promotion -Werror -pedantic -std=c11 \
             -Ifirmware/core firmware/core/test_spo2_cal.c firmware/core/spo2_engine.c -lm -o test_spo2_cal
           ./test_spo2_cal
-
           gcc -Wall -Wextra -Wdouble-promotion -Werror -pedantic -std=c11 \
             -Ifirmware/core firmware/core/test_fpga_clock_est.c firmware/core/fpga_clock_est.c -lm -o test_fpga_clock_est
           ./test_fpga_clock_est
-
           gcc -Wall -Wextra -Wdouble-promotion -Werror -pedantic -std=c11 \
             -Ifirmware/shrikefi firmware/shrikefi/test_bringup.c firmware/shrikefi/bringup.c -o test_bringup
           ./test_bringup
 
+      - name: Run ForgeFPGA v2.0 NPU bridge & CRC unit tests (20/20)
+        run: |
           gcc -Wall -Wextra -Wdouble-promotion -Werror -pedantic -std=c11 \
             -Ifirmware/shrikefi -Ifirmware/core \
             firmware/shrikefi/test_fpga_nn_bridge.c \
