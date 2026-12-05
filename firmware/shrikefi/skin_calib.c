@@ -1,6 +1,7 @@
 /* skin_calib.c - per-session core-offset calibration. See skin_calib.h. */
 #include "skin_calib.h"
 #include <math.h>
+#include <stddef.h>
 
 #define SKIN_CALIB_MIN_SKIN_C   20.0f   /* below this nothing is in contact */
 #define SKIN_CALIB_MAX_SKIN_C   42.0f
