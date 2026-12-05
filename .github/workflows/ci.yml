@@ -174,7 +174,7 @@ jobs:
             firmware/core/ppg_baseline_rr.c firmware/shrikefi/web_status.c \
             firmware/core/skin_thermal.c firmware/core/fpga_clock_est.c
 
-      - name: Run core firmware unit tests (test_engine: FP32 vs INT8 parity)
+      - name: Run core firmware unit tests (FP32 vs INT8 parity)
         run: |
           gcc -Wall -Wextra -Werror -pedantic -std=c11 \
             -Ifirmware/core -Ifirmware/zynq -Ifirmware/shrikefi \
