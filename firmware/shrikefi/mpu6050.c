@@ -5,6 +5,13 @@
  * Target: Vicharak ShrikeFi (ESP32-S3 + Renesas ForgeFPGA SLG47910)
  */
 
+/* Host POSIX builds compile with -std=c11, under which glibc declares no
+ * sleep primitive; request POSIX.1-2008 so nanosleep() is visible. Must
+ * precede every #include. */
+#if !defined(ESP_PLATFORM) && !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "mpu6050.h"
 #include <string.h>
 #include <math.h>
@@ -29,7 +36,7 @@ static void mpu6050_delay_ms(int ms) {
 #ifdef _WIN32
 #include <windows.h>
 #else
-#include <unistd.h>
+#include <time.h>
 #endif
 #define ESP_LOGI(tag, ...) do {} while(0)
 #define ESP_LOGE(tag, ...) do {} while(0)
@@ -41,7 +48,9 @@ static void mpu6050_delay_ms(int ms) {
 #ifdef _WIN32
     Sleep(ms);
 #else
-    usleep(ms * 1000);
+    if (ms <= 0) return;
+    struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
+    (void)nanosleep(&ts, NULL);
 #endif
 }
 
