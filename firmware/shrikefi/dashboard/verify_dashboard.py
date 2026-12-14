@@ -51,8 +51,8 @@ def verify_gzip_header_sync():
         raise RuntimeError("Missing gzip header at %s" % GZ_HEADER)
     header_text = GZ_HEADER.read_text(encoding="utf-8")
     hex_bytes = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2})", header_text))
-    decompressed = gzip.decompress(hex_bytes)
-    expected = SRC.read_bytes()
+    decompressed = gzip.decompress(hex_bytes).replace(b"\r\n", b"\n")
+    expected = SRC.read_bytes().replace(b"\r\n", b"\n")
     if decompressed != expected:
         raise RuntimeError(
             "valor_dashboard_gz.h is out of sync with valor_dashboard.html! "

@@ -21,7 +21,9 @@ def bundle():
         print(f"ERROR: Dashboard file not found at {HTML_PATH}", file=sys.stderr)
         sys.exit(1)
 
-    raw_bytes = HTML_PATH.read_bytes()
+    # Normalize CRLF -> LF so Windows core.autocrlf checkouts produce identical
+    # gzip bytes (and CSP hashes) to Linux CI.
+    raw_bytes = HTML_PATH.read_bytes().replace(b"\r\n", b"\n")
     raw_len = len(raw_bytes)
 
     # Use gzip level 9 with mtime=0 for bit-exact reproducible builds
