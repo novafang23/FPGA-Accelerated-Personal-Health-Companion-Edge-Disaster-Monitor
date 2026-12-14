@@ -1298,3 +1298,57 @@ void assess_cyclone_risk(const pressure_trend_result_t *trend,
     }
 }
 
+static void fuse_axis(risk_level_t *out_risk, const char **out_advisory,
+                      risk_level_t nn_risk, const char *nn_advisory) {
+    if (nn_risk != RISK_UNKNOWN && nn_risk > *out_risk) {
+        *out_risk = nn_risk;
+        if (nn_advisory != NULL) {
+            *out_advisory = nn_advisory;
+        }
+    }
+}
+
+void disaster_fuse_rule_and_nn(const risk_assessment_t *rule,
+                               const risk_assessment_t *nn,
+                               bool nn_valid,
+                               risk_assessment_t *out) {
+    if (out == NULL) {
+        return;
+    }
+
+    risk_assessment_t fused;
+    if (rule != NULL) {
+        fused = *rule;
+    } else {
+        memset(&fused, 0, sizeof(fused));
+        fused.heat_risk      = RISK_UNKNOWN;
+        fused.pollution_risk = RISK_UNKNOWN;
+        fused.flood_risk     = RISK_UNKNOWN;
+        fused.cyclone_risk   = RISK_UNKNOWN;
+        fused.overall_risk   = RISK_UNKNOWN;
+    }
+
+    if (!nn_valid || nn == NULL || nn->overall_risk == RISK_UNKNOWN) {
+        if (out != rule) {
+            *out = fused;
+        }
+        return;
+    }
+
+    fuse_axis(&fused.heat_risk, &fused.heat_advisory,
+              nn->heat_risk, nn->heat_advisory);
+    fuse_axis(&fused.pollution_risk, &fused.pollution_advisory,
+              nn->pollution_risk, nn->pollution_advisory);
+    fuse_axis(&fused.flood_risk, &fused.flood_advisory,
+              nn->flood_risk, nn->flood_advisory);
+
+    if (nn->overall_risk != RISK_UNKNOWN && nn->overall_risk > fused.overall_risk) {
+        fused.overall_risk = nn->overall_risk;
+        if (nn->overall_advisory[0] != '\0') {
+            snprintf(fused.overall_advisory, sizeof(fused.overall_advisory), "%s",
+                     nn->overall_advisory);
+        }
+    }
+
+    *out = fused;
+}

@@ -2084,11 +2084,19 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
         /* 1. Execute Rule-based Disaster Risk Engine & TinyML only when vitals are genuine */
         risk_assessment_t rule_risk;
         memset(&rule_risk, 0, sizeof(rule_risk));
-        rule_risk.overall_risk = RISK_UNKNOWN;
+        rule_risk.heat_risk      = RISK_UNKNOWN;
+        rule_risk.pollution_risk = RISK_UNKNOWN;
+        rule_risk.flood_risk     = RISK_UNKNOWN;
+        rule_risk.cyclone_risk   = RISK_UNKNOWN;
+        rule_risk.overall_risk   = RISK_UNKNOWN;
 
         risk_assessment_t nn_risk;
         memset(&nn_risk, 0, sizeof(nn_risk));
-        nn_risk.overall_risk = RISK_UNKNOWN;
+        nn_risk.heat_risk      = RISK_UNKNOWN;
+        nn_risk.pollution_risk = RISK_UNKNOWN;
+        nn_risk.flood_risk     = RISK_UNKNOWN;
+        nn_risk.cyclone_risk   = RISK_UNKNOWN;
+        nn_risk.overall_risk   = RISK_UNKNOWN;
 
         nn_output_t nn_out;
         memset(&nn_out, 0, sizeof(nn_out));
@@ -2291,24 +2299,8 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
             clin_temp_pts = (unsigned)clin_assess.news2_temp_pts;
 
             /* 4. Unified Triage: Fuse deterministic bounds, TinyML patterns, and clinical vitals */
-            risk_assessment_t env_fused = rule_risk;
-            if (nn_risk.heat_risk > env_fused.heat_risk) {
-                env_fused.heat_risk = nn_risk.heat_risk;
-                env_fused.heat_advisory = nn_risk.heat_advisory;
-            }
-            if (nn_risk.pollution_risk > env_fused.pollution_risk) {
-                env_fused.pollution_risk = nn_risk.pollution_risk;
-                env_fused.pollution_advisory = nn_risk.pollution_advisory;
-            }
-            if (nn_risk.flood_risk > env_fused.flood_risk) {
-                env_fused.flood_risk = nn_risk.flood_risk;
-                env_fused.flood_advisory = nn_risk.flood_advisory;
-            }
-            if (nn_risk.overall_risk > env_fused.overall_risk) {
-                env_fused.overall_risk = nn_risk.overall_risk;
-                snprintf(env_fused.overall_advisory, sizeof(env_fused.overall_advisory), "%s",
-                         nn_risk.overall_advisory);
-            }
+            risk_assessment_t env_fused;
+            disaster_fuse_rule_and_nn(&rule_risk, &nn_risk, nn_out.valid, &env_fused);
             clinical_fuse_triage(&clin_assess, &env_fused, &final_risk);
             if (!ambient_valid && final_risk.overall_risk == RISK_NORMAL) {
                 final_risk.overall_risk = RISK_UNKNOWN;

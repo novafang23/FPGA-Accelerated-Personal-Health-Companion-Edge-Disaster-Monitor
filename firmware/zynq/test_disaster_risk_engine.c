@@ -2598,6 +2598,164 @@ static void test_ppg_sqi_live_reflection_and_motion_gate(void) {
            res.overall_sqi, res.perfusion_index, res.waveform_skewness);
 }
 
+static void test_nn_fusion_preserves_unknown(void) {
+    /* 1. Missing ambient / unrun NN (nn_valid=false, zero-init nn except overall_risk=RISK_UNKNOWN)
+     * must leave all rule RISK_UNKNOWN axes and advisories completely untouched. */
+    risk_assessment_t rule;
+    memset(&rule, 0, sizeof(rule));
+    rule.heat_risk = RISK_UNKNOWN;
+    rule.pollution_risk = RISK_UNKNOWN;
+    rule.flood_risk = RISK_UNKNOWN;
+    rule.cyclone_risk = RISK_UNKNOWN;
+    rule.overall_risk = RISK_UNKNOWN;
+    rule.heat_advisory = "Rule heat unknown";
+    rule.pollution_advisory = "Rule pollution unknown";
+    rule.flood_advisory = "Rule flood unknown";
+    rule.cyclone_advisory = "Rule cyclone unknown";
+    snprintf(rule.overall_advisory, sizeof(rule.overall_advisory), "Rule overall unknown");
+
+    risk_assessment_t nn;
+    memset(&nn, 0, sizeof(nn));
+    nn.overall_risk = RISK_UNKNOWN;
+
+    risk_assessment_t out;
+    memset(&out, 0, sizeof(out));
+    disaster_fuse_rule_and_nn(&rule, &nn, false, &out);
+    assert(out.heat_risk == RISK_UNKNOWN);
+    assert(out.pollution_risk == RISK_UNKNOWN);
+    assert(out.flood_risk == RISK_UNKNOWN);
+    assert(out.cyclone_risk == RISK_UNKNOWN);
+    assert(out.overall_risk == RISK_UNKNOWN);
+    assert(out.heat_advisory != NULL && strcmp(out.heat_advisory, "Rule heat unknown") == 0);
+    assert(out.pollution_advisory != NULL && strcmp(out.pollution_advisory, "Rule pollution unknown") == 0);
+    assert(out.flood_advisory != NULL && strcmp(out.flood_advisory, "Rule flood unknown") == 0);
+    assert(out.cyclone_advisory != NULL && strcmp(out.cyclone_advisory, "Rule cyclone unknown") == 0);
+    assert(strcmp(out.overall_advisory, "Rule overall unknown") == 0);
+
+    /* Even if nn_valid is true, nn->overall_risk == RISK_UNKNOWN refuses to alter any axis. */
+    nn.heat_risk = RISK_HIGH;
+    disaster_fuse_rule_and_nn(&rule, &nn, true, &out);
+    assert(out.heat_risk == RISK_UNKNOWN);
+    assert(out.pollution_risk == RISK_UNKNOWN);
+    assert(out.flood_risk == RISK_UNKNOWN);
+    assert(out.overall_risk == RISK_UNKNOWN);
+
+    /* 2. Partial modality assessment (missing PM2.5): NN escalates heat, leaves pollution RISK_UNKNOWN. */
+    memset(&rule, 0, sizeof(rule));
+    rule.heat_risk = RISK_NORMAL;
+    rule.pollution_risk = RISK_UNKNOWN;
+    rule.flood_risk = RISK_NORMAL;
+    rule.cyclone_risk = RISK_UNKNOWN;
+    rule.overall_risk = RISK_UNKNOWN;
+    rule.heat_advisory = "Rule heat normal";
+    rule.pollution_advisory = "Rule PM2.5 missing";
+    rule.flood_advisory = "Rule flood normal";
+    snprintf(rule.overall_advisory, sizeof(rule.overall_advisory), "Rule unknown overall");
+
+    memset(&nn, 0, sizeof(nn));
+    nn.heat_risk = RISK_HIGH;
+    nn.pollution_risk = RISK_UNKNOWN;
+    nn.flood_risk = RISK_NORMAL;
+    nn.cyclone_risk = RISK_UNKNOWN;
+    nn.overall_risk = RISK_HIGH;
+    nn.heat_advisory = "NN heat high";
+    nn.pollution_advisory = "NN pollution unknown";
+    nn.flood_advisory = "NN flood normal";
+    snprintf(nn.overall_advisory, sizeof(nn.overall_advisory), "NN overall high");
+
+    disaster_fuse_rule_and_nn(&rule, &nn, true, &out);
+    assert(out.heat_risk == RISK_HIGH);
+    assert(out.pollution_risk == RISK_UNKNOWN);
+    assert(out.flood_risk == RISK_NORMAL);
+    assert(out.overall_risk == RISK_HIGH);
+    assert(out.heat_advisory != NULL && strcmp(out.heat_advisory, "NN heat high") == 0);
+    assert(out.pollution_advisory != NULL && strcmp(out.pollution_advisory, "Rule PM2.5 missing") == 0);
+    assert(strcmp(out.overall_advisory, "NN overall high") == 0);
+
+    /* 3. NN never downgrades a higher rule verdict. */
+    memset(&rule, 0, sizeof(rule));
+    rule.heat_risk = RISK_CRITICAL;
+    rule.pollution_risk = RISK_NORMAL;
+    rule.flood_risk = RISK_NORMAL;
+    rule.cyclone_risk = RISK_UNKNOWN;
+    rule.overall_risk = RISK_CRITICAL;
+    rule.heat_advisory = "Rule heat critical";
+    snprintf(rule.overall_advisory, sizeof(rule.overall_advisory), "Rule critical overall");
+
+    memset(&nn, 0, sizeof(nn));
+    nn.heat_risk = RISK_MODERATE;
+    nn.pollution_risk = RISK_NORMAL;
+    nn.flood_risk = RISK_NORMAL;
+    nn.cyclone_risk = RISK_UNKNOWN;
+    nn.overall_risk = RISK_MODERATE;
+    nn.heat_advisory = "NN heat moderate";
+    snprintf(nn.overall_advisory, sizeof(nn.overall_advisory), "NN moderate overall");
+
+    disaster_fuse_rule_and_nn(&rule, &nn, true, &out);
+    assert(out.heat_risk == RISK_CRITICAL);
+    assert(out.heat_advisory != NULL && strcmp(out.heat_advisory, "Rule heat critical") == 0);
+    assert(out.overall_risk == RISK_CRITICAL);
+    assert(strcmp(out.overall_advisory, "Rule critical overall") == 0);
+
+    /* 4. Escalation preserves rule advisory when NN advisory is NULL (or overall_advisory empty). */
+    memset(&rule, 0, sizeof(rule));
+    rule.heat_risk = RISK_NORMAL;
+    rule.pollution_risk = RISK_NORMAL;
+    rule.flood_risk = RISK_NORMAL;
+    rule.cyclone_risk = RISK_UNKNOWN;
+    rule.overall_risk = RISK_NORMAL;
+    rule.heat_advisory = "Rule heat";
+    snprintf(rule.overall_advisory, sizeof(rule.overall_advisory), "Rule overall normal");
+
+    memset(&nn, 0, sizeof(nn));
+    nn.heat_risk = RISK_HIGH;
+    nn.pollution_risk = RISK_NORMAL;
+    nn.flood_risk = RISK_NORMAL;
+    nn.cyclone_risk = RISK_UNKNOWN;
+    nn.overall_risk = RISK_HIGH;
+    nn.heat_advisory = NULL;
+    nn.overall_advisory[0] = '\0';
+
+    disaster_fuse_rule_and_nn(&rule, &nn, true, &out);
+    assert(out.heat_risk == RISK_HIGH);
+    assert(out.heat_advisory != NULL && strcmp(out.heat_advisory, "Rule heat") == 0);
+    assert(out.overall_risk == RISK_HIGH);
+    assert(strcmp(out.overall_advisory, "Rule overall normal") == 0);
+
+    /* Defensive NULL and aliasing checks. */
+    disaster_fuse_rule_and_nn(&rule, &nn, true, NULL);
+    disaster_fuse_rule_and_nn(NULL, NULL, false, &out);
+    assert(out.heat_risk == RISK_UNKNOWN);
+    assert(out.pollution_risk == RISK_UNKNOWN);
+    assert(out.flood_risk == RISK_UNKNOWN);
+    assert(out.cyclone_risk == RISK_UNKNOWN);
+    assert(out.overall_risk == RISK_UNKNOWN);
+    assert(out.heat_advisory == NULL);
+
+    risk_assessment_t alias = rule;
+    disaster_fuse_rule_and_nn(&alias, &nn, true, &alias);
+    assert(alias.heat_risk == RISK_HIGH);
+    assert(alias.heat_advisory != NULL && strcmp(alias.heat_advisory, "Rule heat") == 0);
+    assert(alias.overall_risk == RISK_HIGH);
+
+    risk_assessment_t alias_nn = nn;
+    disaster_fuse_rule_and_nn(&rule, &alias_nn, true, &alias_nn);
+    assert(alias_nn.heat_risk == RISK_HIGH);
+    assert(alias_nn.heat_advisory != NULL && strcmp(alias_nn.heat_advisory, "Rule heat") == 0);
+    assert(alias_nn.overall_risk == RISK_HIGH);
+
+    /* rule == NULL with valid NN starts from RISK_UNKNOWN and escalates only assessed NN axes. */
+    nn.pollution_risk = RISK_UNKNOWN;
+    disaster_fuse_rule_and_nn(NULL, &nn, true, &out);
+    assert(out.heat_risk == RISK_HIGH);
+    assert(out.pollution_risk == RISK_UNKNOWN);
+    assert(out.flood_risk == RISK_NORMAL);
+    assert(out.cyclone_risk == RISK_UNKNOWN);
+    assert(out.overall_risk == RISK_HIGH);
+
+    printf("test_nn_fusion_preserves_unknown: PASS\n");
+}
+
 int main() {
     /* Unbuffered, because a failing assert calls abort() and abort() does not
      * flush stdio. With the default block buffering the diagnostic printed
@@ -2651,6 +2809,7 @@ int main() {
     test_max30102_temperature_conversion();
     test_skin_thermal_state_machine();
     test_ppg_sqi_live_reflection_and_motion_gate();
+    test_nn_fusion_preserves_unknown();
     printf("ALL TESTS PASSED.\n");
     return 0;
 }

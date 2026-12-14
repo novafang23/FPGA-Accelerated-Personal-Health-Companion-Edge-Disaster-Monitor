@@ -300,6 +300,15 @@ void disaster_assess_nn_int8_with_backend(
     bool                   *used_hw_backend
 );
 
+/* Fuse rule-based and neural-network risk assessments without corrupting
+ * unassessed (RISK_UNKNOWN) modalities or downgrading higher rule verdicts. */
+void disaster_fuse_rule_and_nn(
+    const risk_assessment_t *rule,
+    const risk_assessment_t *nn,
+    bool                     nn_valid,
+    risk_assessment_t       *out
+);
+
 /* Clinical biomarker models.
  *
  * 1. Moran et al. (1998) Physiological Strain Index (PSI), scale [0.0, 10.0].
