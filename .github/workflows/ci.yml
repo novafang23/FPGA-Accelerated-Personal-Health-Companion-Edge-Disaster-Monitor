@@ -105,6 +105,7 @@ jobs:
         run: |
           python3 hardware/shrikefi/gen_flat_source.py --check
           python3 firmware/core/export_fpga_nn_weights.py --check
+          python3 tools/audit_ai_pipeline.py --check
 
       - name: Verify ForgeFPGA bitstream header (when the vendor .bin is present)
         # The vendor .bin is produced by Renesas ForgeFPGA Workshop and is

@@ -18,7 +18,7 @@ Project VALOR runs **one active TinyML neural network** on-device: a 619-paramet
 | **Teacher Design & Label Fidelity** | **C+** | Two structural mismatches: (1) `ctsi_score()` trains on a linear humidity proxy (`temp + 0.05*(RH-40)`) instead of NWS Rothfusz (diverging up to `21.94 °C`), and (2) `flood_score()` lacks a warm-temperature guard, causing **33.77%** of `temp >= 25 °C` synthetic samples and **0.63%** of MIMIC-III Heatwave rows (`45 °C`) to trigger `flood >= 0.25` (`RISK_MODERATE+`). |
 | **Model Capacity & Weight Utilization** | **C+** | `619` parameters (`576` MACs) achieve **88.47%** teacher agreement on this 7,000-sample audit (consistent with the `88.39%` INT8 / `88.47%` FP32 teacher-distillation agreement recorded in `nn_risk_model_int8.c.inc`). Weight inspection reveals **13/24** active Layer-1 ReLU neurons (`63.2%` exact zeros). |
 | **Clinical Grounding (MIMIC-III)** | **B-** | On `16,387` MIMIC-III records (`98` patients), the deterministic mNEWS2 engine achieves **94.11% accuracy**, **98.19% specificity**, and **58.18% sensitivity** (paired; 698 false negatives fall in `ELEVATED`, 0 in `NORMAL`). The TinyML MLP itself was never trained on ICU outcomes — only on synthetic heuristic teacher scores. |
-| **Firmware/UI Safety & Tooling Hygiene** | **B → A- (after fixes)** | Hardware-safe plausibility gates (`nn_inputs_valid`, NaN rejection, RMSSD `> 0` guard, XOR-CRC FPGA fallback) are solid, but the audit uncovered **6 software/tooling defects** across header export, parity threshold drift (`0.45` vs `0.50`), runtime `RISK_UNKNOWN` fusion, and `-1.0` PM2.5 dashboard rendering. |
+| **Firmware/UI Safety & Tooling Hygiene** | **A- (5 bugs fixed)** | Hardware-safe plausibility gates (`nn_inputs_valid`, NaN rejection, RMSSD `> 0` guard, XOR-CRC FPGA fallback) are solid, and all **5 software/tooling/UI defects** uncovered by this audit (header export clobber, `0.45 -> 0.50` threshold drift, runtime `RISK_UNKNOWN` fusion, `-1.0` PM2.5 / `ai_valid` dashboard rendering + NPU telemetry, and `compare_harness.c` INT8 column) are now remediated and regression-tested. |
 
 ---
 
@@ -79,7 +79,7 @@ Project VALOR runs **one active TinyML neural network** on-device: a 619-paramet
 | **MIMIC-III Heatwave `(45°C, 60%, 35)`** | 16,387 | MCU-INT8 ↔ FPGA-RTL | `0.003041` | `0.03827` | **99.63%** | 98.90% |
 | **MIMIC-III Smog `(25°C, 70%, 350)`** | 16,387 | MCU-INT8 ↔ FPGA-RTL | `0.002076` | `0.02679` | **99.57%** | 98.71% |
 
-> **Threshold Drift Finding:** Note the difference on the 5,000-sample uniform `[0,1]^6` grid between the legacy `0.45` HIGH threshold (`99.19%`) in `export_fpga_nn_weights.py:313` and the canonical shipped `0.50` HIGH threshold (`98.98%`). Both remain near 99% (exceeding 98%), and `export_fpga_nn_weights.py` should match `disaster_risk_engine.c` (`0.25 / 0.50 / 0.70`).
+> **Threshold Drift Resolved:** On the 5,000-sample uniform `[0,1]^6` grid, the legacy `0.45` HIGH threshold yielded `99.19%` while the canonical shipped `0.50` HIGH threshold yields `98.98%`. `export_fpga_nn_weights.py` (`risk_cls()`) has been aligned to `disaster_risk_engine.c` (`0.25 / 0.50 / 0.70`) with zero BRAM payload byte difference.
 
 ---
 
@@ -173,14 +173,22 @@ When PMS5003 is unavailable (`pm25 < 0`), `disaster_risk_engine.c` substitutes `
 
 ---
 
-## 10. Verified Software, UI & Retraining Path Limitations
+## 10. Remediated Audit Defects & Open v2.1 Architectural Items
 
-1. **`train_nn_risk_model.py` Header-Clobber Bug:** `emit_int8_header()` omits `nn_quantize_inputs_u8()` and `nn_dequantize_outputs_u8()`, so running `train_nn_risk_model.py` breaks the ESP-IDF / FPGA bridge build. Also `SCENARIOS` omits a Flash Flood / Cold-Shock case.
-2. **`export_fpga_nn_weights.py` Threshold Drift (`0.45` vs `0.50`):** `verify_accuracy()` classifies `HIGH` at `>= 0.45` instead of the shipped firmware's `>= 0.50` (`disaster_risk_engine.c:788`).
-3. **Runtime Fusion `RISK_UNKNOWN -> RISK_NORMAL` Corruption (`main_shrikefi.c`):** When `ambient_valid == false`, `memset(&nn_risk, 0, ...)` leaves per-axis fields at `0` (`RISK_NORMAL`), silently overwriting `RISK_UNKNOWN` during rule+NN fusion.
-4. **Negative Unassessed PM2.5 Sentinel (`-1.0`) Misrendered in Dashboards:** `valor_dashboard.html` clamps `NNPOLL = -1.0` (`-100%`) to `0.0%` (false clean air) and `shrikefi_dashboard.c` prints `-100.0% (NORMAL)`.
-5. **Unguarded `flood_score()` Warm-Weather False Positives (Model Limitation):** Fixing `flood_score()` in `train_nn_risk_model.py` requires regenerating `nn_risk_model_trained.c.inc`, `nn_risk_model_int8.c.inc`, `nn_fpga_bram_image.h`, `nn_bram*.hex`, and rebuilding/reflashing the ForgeFPGA bitstream (`FPGA_bitstream_MCU.bin`), plus verifying `139 / 140` CLB fit in Renesas ForgeFPGA Workshop. Until a dedicated model retrain + bitstream rebuild is scheduled, this report documents the exact false-positive rates transparently.
-6. **`compare_harness.c` Coverage Gap:** Prints Rule Engine vs. FP32 reference without the shipped MCU-INT8 column.
+### 10.1 Remediated Software, Firmware & UI Defects (Fixed in This Audit)
+
+1. **`train_nn_risk_model.py` Header-Clobber & Flood Scenario (FIXED):** `emit_int8_header()` now preserves `nn_quantize_inputs_u8()` and `nn_dequantize_outputs_u8()` (guarded by CI `git diff --exit-code` and [test_train_nn_risk_model.py](../tools/test_train_nn_risk_model.py)), and `SCENARIOS` includes the Flash Flood / Hypothermia case `(42, 6, 92, 4, 95, 15)`.
+2. **`export_fpga_nn_weights.py` Threshold Alignment (FIXED):** `risk_cls()` now classifies `HIGH` at `>= 0.50` matching `disaster_risk_engine.c` (`mean_err=0.002905`, `max_err=0.04210`, `agree=98.98%` on `N=5,000` uniform `[0,1]^6` with zero BRAM payload diff, guarded by [test_export_fpga_nn_weights.py](../tools/test_export_fpga_nn_weights.py)).
+3. **Runtime Fusion `RISK_UNKNOWN -> RISK_NORMAL` Guard (`main_shrikefi.c`) (FIXED):** Extracted pure `disaster_fuse_rule_and_nn()` ([disaster_risk_engine.c](../firmware/core/disaster_risk_engine.c)) and initialized skipped NN tiers to `RISK_UNKNOWN` instead of `0` (`RISK_NORMAL`), verified by `test_nn_fusion_preserves_unknown()`.
+4. **Negative Unassessed PM2.5 (`-1.0`) & NPU Telemetry Rendering (FIXED):** `[TRIAGE]` appends `NNSRC`/`NNUS`/`WDTOK` and gates `AIVALID`/`st.ai_valid` on `nn_out.valid`; [valor_dashboard.html](../firmware/shrikefi/dashboard/valor_dashboard.html) (`valor_dashboard_gz.h`) adds the `#ml-backend` chip and renders negative PM2.5 as `-- (not assessed)` (verified by [verify_dashboard.py](../firmware/shrikefi/dashboard/verify_dashboard.py)); [shrikefi_dashboard.c](../firmware/shrikefi/shrikefi_dashboard.c) matches `ai_valid` and unassessed PM2.5 semantics.
+5. **`compare_harness.c` INT8 Coverage (FIXED):** [compare_harness.c](../firmware/zynq/compare_harness.c) now prints the shipped MCU-INT8 column alongside the Rule Engine and FP32 reference across all 4 canonical scenarios.
+
+### 10.2 Open Architectural & Training Items (v2.1 Scope)
+
+1. **Unguarded `flood_score()` Warm-Weather False Positives:** Fixing `flood_score()` in `train_nn_risk_model.py` requires regenerating `nn_risk_model_trained.c.inc`, `nn_risk_model_int8.c.inc`, `nn_fpga_bram_image.h`, `nn_bram*.hex`, and rebuilding/reflashing the ForgeFPGA bitstream (`FPGA_bitstream_MCU.bin`), plus re-verifying `139 / 140` CLB fit in Renesas ForgeFPGA Workshop. Until a dedicated model retrain + bitstream rebuild is scheduled, Section 8 quantifies the exact false-positive rates transparently.
+2. **Synthetic-Only Teacher Distillation & Heat Index Proxy:** `ctsi_score()` trains on a linear humidity proxy (`temp + 0.05*(RH-40)`) rather than NWS Rothfusz, and the MLP was trained solely on synthetic heuristic teacher scores rather than ICU outcomes.
+3. **Missing-Feature Cross-Axis Leakage:** Substituting `pm25 = 0.0f` or `spo2 = 96.0f` perturbs the other dense-layer hazard outputs (Section 9).
+4. **Hardware-in-the-Loop `nnbench` Capture Pending:** Physical ESP32-S3 MCU vs. ForgeFPGA SPI round-trip benchmark awaits board connection (Section 11).
 
 ---
 

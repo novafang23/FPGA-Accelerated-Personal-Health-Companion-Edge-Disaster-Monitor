@@ -18,7 +18,7 @@ Built to operate with **zero cloud or cellular dependency** in disaster zones (h
 |---|---|---|
 | **Active FPGA Silicon (v2.0 3-in-1 Coprocessor)** | **Renesas ForgeFPGA `SLG47910`** — **139 / 140 CLBs (99.29%)**, **755 / 1120 LUT5s (67.41%)**, **443 FFs**, **2 / 8 hard 4k BRAMs**, **0 DSP**, **0 PLL** | [`resource_utilization_v2_npu_2026-12-05.log`](hardware/shrikefi/synthesis_evidence/resource_utilization_v2_npu_2026-12-05.log) |
 | **ForgeFPGA Post-Route Timing @ 50 MHz** | **WNS +4.789 ns**, **TNS 0 ps** (0 failing of 1,840 endpoints), **Fmax 65.746 MHz** (+31.5% margin) | [`timing_summary_v2_npu_2026-12-05.log`](hardware/shrikefi/synthesis_evidence/timing_summary_v2_npu_2026-12-05.log) |
-| **Hardware INT8 TinyML NPU (`6→24→16→3`)** | **0 DSP / 0 FPU**, exact constant-time **6,460 cycles (129.20 µs @ 50 MHz)**, **99.19%** FPGA↔FP32 tier agreement (mean err `0.002905`) | [`nn_int8_accelerator.v`](hardware/common/nn_int8_accelerator.v), [`tb_nn_int8_accelerator.v`](hardware/common/tb_nn_int8_accelerator.v) (20/20 pass) |
+| **Hardware INT8 TinyML NPU (`6→24→16→3`)** | **0 DSP / 0 FPU**, exact constant-time **6,460 cycles (129.20 µs @ 50 MHz)**, **98.98%** FPGA↔MCU-INT8 tier agreement (`N=5,000` uniform, mean err `0.002905`; **99.00%** on `N=7,000` split, **97.03%** FPGA↔FP32) | [`nn_int8_accelerator.v`](hardware/common/nn_int8_accelerator.v), [`tb_nn_int8_accelerator.v`](hardware/common/tb_nn_int8_accelerator.v) (20/20 pass), [`docs/AI_SYSTEM_AUDIT.md`](docs/AI_SYSTEM_AUDIT.md) |
 | **Autonomous Hardware Watchdog** | CPU-independent 4-bit XNOR LFSR (~2.52 s timeout @ 50 MHz) driving a ~6 Hz fault beacon on LED `D12` if the MCU halts | [`forgefpga_ppg_top.v`](hardware/shrikefi/forgefpga_ppg_top.v), [`tb_forgefpga_system.v`](hardware/shrikefi/tb_forgefpga_system.v) (26/26 pass) |
 | **Xilinx Zynq-7000 AXI4-Lite Baseline** | **`xc7z020clg400-1`** — **185 LUT**, 16 LUTRAM, **266 FF**, **0 DSP48**, **0 BRAM**, **WNS +5.603 ns**, **Fmax 69.45 MHz** | [`hardware/zynq/synthesis_evidence/`](hardware/zynq/synthesis_evidence/README.md), `tb_ppg_system.v` (6/6 pass) |
 | **Firmware & SPI v2.0 Co-Design** | Dual-core ESP32-S3 FreeRTOS, boot-time SPI2 FPGA programming (46,408 B) + BRAM weight loader + XOR-CRC + transparent MCU fallback | [`shrikefi_link_driver.c`](firmware/shrikefi/shrikefi_link_driver.c), [`test_fpga_nn_bridge.c`](firmware/shrikefi/test_fpga_nn_bridge.c) (20/20 pass) |
@@ -96,7 +96,7 @@ The `6 → 24 → 16 → 3` disaster risk neural network (619 parameters, 576 MA
   * **Hard North `BRAM0` (512 × 8, 4 kb):** `W1` (`0x000..0x08F`, 144 B), `int16` little-endian biases `b1`/`b2`/`b3` (`0x090..0x0E5`, 86 B), per-layer 10-bit fixed-point requantization multipliers `M1`/`M2`/`M3` (`0x0E6..0x0EB`, 6 B), and a **256-byte quantized Sigmoid LUT** (`0x100..0x1FF`).
   * **Hard North `BRAM1` (512 × 8, 4 kb):** `W2` (`0x000..0x17F`, 384 B) and `W3` (`0x180..0x1AF`, 48 B).
   * **Inferred Distributed LUTRAM (`8× RAM64X1D`, 64 × 8):** Zero-adder bit-concatenated addressing maps `in_q[0..5]` → `[0..5]`, `h2_q[0..15]` → `[16..31]`, and `h1_q[0..23]` → `[32..55]`.
-* **Fixed-Point Parity:** Verified against the FP32 model across all 6,999 validation vectors in [`export_fpga_nn_weights.py`](firmware/core/export_fpga_nn_weights.py) (`mean_err = 0.002905`, `max_err = 0.04210`, **99.19%** FP32↔FPGA tier agreement) and across 20 golden test vectors in [`tb_nn_int8_accelerator.v`](hardware/common/tb_nn_int8_accelerator.v) (**20/20 exact bit match**).
+* **Fixed-Point & 3-Way Parity:** Verified on 5,000 uniform random `[0,1]^6` vectors in [`export_fpga_nn_weights.py`](firmware/core/export_fpga_nn_weights.py) (FPGA NPU vs. MCU-INT8 on canonical `0.25/0.50/0.70` tiers: `mean_err = 0.002905`, `max_err = 0.04210`, **98.98%** tier agreement), across the 7,000-sample synthetic held-out split in [`audit_ai_pipeline.py`](tools/audit_ai_pipeline.py) (**99.00%** FPGA↔MCU-INT8, **97.19%** FP32↔MCU-INT8, **97.03%** FPGA↔FP32 tier agreement), and across 20 golden test vectors in [`tb_nn_int8_accelerator.v`](hardware/common/tb_nn_int8_accelerator.v) (**20/20 exact bit match**). Full methodology and confusion matrices are documented in [`docs/AI_SYSTEM_AUDIT.md`](docs/AI_SYSTEM_AUDIT.md).
 
 ### 3. VLSI Area-Optimization Story (How It Fit in 140 CLBs)
 The Renesas `SLG47910` has only **140 CLBs** (1,120 LUT5s; 40 CLBs support RAM/SR; 1 `CARRY4` per CLB), making CLB packing — not raw LUT count — the binding silicon constraint. Initial unoptimized RTL synthesized to **1,590 cells / 83 `CARRY4`**, which could not fit in 140 CLBs. Five systematic microarchitecture passes brought it down to **933 cells / 35 `CARRY4`**, closing Place & Route on the first pass at **139 / 140 CLBs (99.29%)** and **65.746 MHz**:
@@ -166,7 +166,7 @@ Every headline number in this README is reproducible from a committed command an
 | Standalone INT8 NPU RTL testbench (20 golden vectors, exact cycle count) | `iverilog -o sim_nn.vvp hardware/common/tb_nn_int8_accelerator.v hardware/common/nn_int8_accelerator.v hardware/common/sync_dpram_512x8.v && vvp sim_nn.vvp` | `20 passed, 0 failed` (`6,460` cycles) |
 | Zynq-7000 AXI4-Lite RTL testbench | `hardware/zynq/build_and_run.bat` | `6 passed, 0 failed` |
 | Common peak detector unit testbench | `iverilog -o sim_c.vvp hardware/common/tb_ppg_peak_detector.v hardware/common/moving_average_8tap.v hardware/common/ppg_peak_detector.v && vvp sim_c.vvp` | `ALL 4 TESTS PASSED` |
-| Flat vendor source & NPU BRAM image parity | `python firmware/core/export_fpga_nn_weights.py --check` & `python hardware/shrikefi/gen_flat_source.py --check` | `PASS` (`mean_err=0.002905`, `agree=99.19%`) |
+| Flat vendor source, NPU BRAM image & 3-way AI audit parity | `python firmware/core/export_fpga_nn_weights.py --check`, `python hardware/shrikefi/gen_flat_source.py --check` & `python tools/audit_ai_pipeline.py --check` | `PASS` (`N=5,000` uniform `mean_err=0.002905`, `max_err=0.04210`, `agree=98.98%`; `N=7,000` split `INT8↔FPGA=99.00%`, `FP32↔FPGA=97.03%`) |
 | ESP32-S3 host test suite (incl. 20/20 FPGA NPU bridge & CRC, JSON, Moran PSI, thermal, SpO₂) | `firmware/shrikefi/run_host_test.bat --no-pause` | All suites pass (`test_fpga_nn_bridge` 20/20) |
 | Firmware core unit tests (incl. FP32↔INT8 parity & `-Wdouble-promotion`) | `make -C firmware/zynq test` | `ALL TESTS PASSED.` |
 | INT8 TinyML training & distillation | `python3 firmware/core/train_nn_risk_model.py` | `88.47%` FP32 / `88.39%` INT8 teacher agreement, `619` params |
@@ -219,7 +219,7 @@ A fabrication-ready **90 × 60 mm 2-layer KiCad 10 carrier board** mounts the Sh
 * **Model Architecture (`6 → 24 → 16 → 3`):** 2 ReLU hidden layers + 3 independent Logistic Sigmoid outputs (**Heat Stroke**, **Air Pollution**, **Flood / Hypothermia**), totaling **619 parameters** (**576 MACs**).
 * **Two Bit-Compatible Execution Backends:**
   1. **ForgeFPGA Hardware NPU (`nn_int8_accelerator.v`):** Pure integer/fixed-point RTL using 2 hard BRAMs + 256-byte Sigmoid LUT, executing in **129.20 µs** deterministic hardware time.
-  2. **ESP32-S3 Software Fallback (`nn_risk_model_int8.c`):** Per-tensor INT8 weights dequantized on the ESP32-S3 single-precision FPU (`float` only, `-Wdouble-promotion` clean), achieving **88.39% agreement with the rule-based teacher** on a 7,000-sample held-out synthetic split (`88.47%` FP32 reference).
+  2. **ESP32-S3 Software Fallback (`nn_risk_model_int8.c`):** Per-tensor INT8 weights dequantized on the ESP32-S3 single-precision FPU (`float` only, `-Wdouble-promotion` clean), achieving **88.39% agreement with the rule-based teacher** on a 7,000-sample held-out synthetic split (`88.47%` FP32 reference). See [`docs/AI_SYSTEM_AUDIT.md`](docs/AI_SYSTEM_AUDIT.md) for the complete 3-way parity report, confusion matrices, and teacher-drift breakdown.
 * **Rule-Based Clinical & Environmental Fusion (`firmware/core/`):**
   * **mNEWS2 Early Warning Triage** (Royal College of Physicians; fingertip temperature row deliberately withheld to avoid false hypothermia alerts).
   * **Moran Physiological Strain Index (PSI)** with explicit provenance (`CORE` from reference-anchored TMP117, `EST` fallback, or `NONE`).
@@ -330,6 +330,7 @@ In the serial monitor, run `nnbench` (FPGA vs. MCU INT8 benchmark), `selftest` (
 │
 ├── docs/
 │   ├── PROJECT_CONTEXT.md                # Complete A->Z engineering reference (single source of truth)
+│   ├── AI_SYSTEM_AUDIT.md                # Reproducible 3-way FP32/INT8/FPGA AI audit & scorecard
 │   ├── BENCH_VALIDATION.md               # Hardware bench characterization & calibration runbook
 │   ├── VALOR_WEARABLE_PCB_DESIGN_GUIDE.md# Bare-IC 44 mm wrist wearable PCB design intent
 │   └── images/shrike_fi_pinouts.svg      # Vector interconnect diagram
@@ -345,6 +346,7 @@ In the serial monitor, run `nnbench` (FPGA vs. MCU INT8 benchmark), `selftest` (
 ## Documentation Index
 
 * **[`docs/PROJECT_CONTEXT.md`](docs/PROJECT_CONTEXT.md)** — Complete A→Z system reference (pin maps, FreeRTOS tasks, API contracts, clinical formulas, known limitations).
+* **[`docs/AI_SYSTEM_AUDIT.md`](docs/AI_SYSTEM_AUDIT.md)** — Reproducible A→Z AI system audit: 3-way FP32/INT8/FPGA parity, confusion matrices, MIMIC-III regime evaluation, and teacher drift.
 * **[`hardware/shrikefi/README.md`](hardware/shrikefi/README.md)** — ForgeFPGA v2.0 RTL architecture, SPI v2.0 protocol, flat-source generation, and synthesis details.
 * **[`hardware/shrikefi/synthesis_evidence/README.md`](hardware/shrikefi/synthesis_evidence/README.md)** — Complete post-route silicon fit history and timing reports.
 * **[`firmware/shrikefi/README.md`](firmware/shrikefi/README.md)** — ESP32-S3 build, flashing, boot-time FPGA programming, and runtime bring-up guide.

@@ -458,7 +458,8 @@ environment (`temp`, `hum`, `pm25`, `pressure`), `skintemp`/`skinsrc`/`skincal`/
 | INT8 parameters | **619 bytes** |
 | MACs | 576 |
 | Teacher agreement (FP32) | 88.47 % |
-| Teacher agreement (INT8, deployed) | 88.39 % (FPGA NPU ↔ FP32 tier agreement: 99.19 %, mean err `0.002905`) |
+| Teacher agreement (INT8, deployed) | 88.39 % (training split; `88.47 %` on 7,000-sample audit split — see [`AI_SYSTEM_AUDIT.md`](AI_SYSTEM_AUDIT.md)) |
+| Quantization parity (`0.25/0.50/0.70` tiers) | **98.98 %** FPGA NPU ↔ MCU-INT8 on `N=5,000` uniform `[0,1]^6` (`mean_err=0.002905`, `max_err=0.04210`); **99.00 %** FPGA↔MCU-INT8 & **97.03 %** FPGA↔FP32 on `N=7,000` synthetic split |
 | FPGA NPU RTL latency | **129.20 µs** deterministic (exact `6,460` cycles @ nominal 50 MHz OSC; 0 DSP, 0 FPU) |
 | Host MCU inference latency | **0.44 µs** on an x86-64 host at `-O2` |
 | ESP32-S3 latency | **not measured** — `nnbench` console command landed in firmware, awaiting on-device serial capture |
