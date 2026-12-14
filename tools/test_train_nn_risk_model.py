@@ -13,6 +13,7 @@ class TestTrainNnRiskModel(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         sys.path.insert(0, str(REPO / "firmware" / "core"))
+        sys.path.insert(0, str(REPO / "tools"))
         import train_nn_risk_model as tnn
         cls.tnn = tnn
 
@@ -31,3 +32,30 @@ class TestTrainNnRiskModel(unittest.TestCase):
         self.assertGreaterEqual(len(self.tnn.SCENARIOS), 4)
         flood_scores = [self.tnn.teacher_scores(*s[1:])[2] for s in self.tnn.SCENARIOS]
         self.assertGreaterEqual(max(flood_scores), 0.70, "SCENARIOS must include a CRITICAL flood/cold-shock case")
+
+    def test_all_scenarios_pass_shipped_int8_within_tolerance(self):
+        import audit_ai_pipeline as aap
+        import export_fpga_nn_weights as exp
+
+        int8_model = exp.parse_model(aap.INT8_INC_PATH)
+        for label, hr, rmssd, spo2, temp, hum, pm25 in self.tnn.SCENARIOS:
+            teacher = self.tnn.teacher_scores(hr, rmssd, spo2, temp, hum, pm25)
+            x_norm = [
+                float(self.tnn.normalize(v, *self.tnn.RANGES[k]))
+                for v, k in (
+                    (hr, "hr"),
+                    (rmssd, "rmssd"),
+                    (spo2, "spo2"),
+                    (temp, "temp"),
+                    (hum, "hum"),
+                    (pm25, "pm25"),
+                )
+            ]
+            deployed = aap.forward_mcu_int8(int8_model, x_norm)
+            for idx, axis in enumerate(("heat", "pollution", "flood")):
+                diff = abs(deployed[idx] - float(teacher[idx]))
+                self.assertLessEqual(
+                    diff,
+                    self.tnn.SCENARIO_TOL,
+                    f"{label} [{axis}]: shipped INT8={deployed[idx]:.4f} vs teacher={teacher[idx]:.4f} (diff={diff:.4f})",
+                )

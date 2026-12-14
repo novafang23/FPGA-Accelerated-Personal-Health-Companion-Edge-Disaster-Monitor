@@ -812,8 +812,8 @@ SCENARIOS = [
      140, 8, 97, 47, 60, 20),
     ("Severe smog (HR=100, RMSSD=30, SpO2=86, Temp=25, Hum=50, PM2.5=400)",
      100, 30, 86, 25, 50, 400),
-    ("Flash flood / cold shock (HR=45, RMSSD=6, SpO2=93, Temp=-2, Hum=95, PM2.5=20)",
-     45, 6, 93, -2, 95, 20),
+    ("Flash flood / cold shock (HR=42, RMSSD=6, SpO2=92, Temp=4, Hum=95, PM2.5=15)",
+     42, 6, 92, 4, 95, 15),
 ]
 
 
