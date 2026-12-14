@@ -4,6 +4,7 @@
 #include "hrv_analysis.h"
 #include "disaster_risk_engine.h"
 #include "nn_risk_model.h"
+#include "nn_risk_model_int8.h"
 
 typedef struct {
     const char *name;
@@ -26,9 +27,12 @@ int main(void) {
         return 1;
     }
 
-    printf("%-25s | %-9s %-9s %-9s | %-9s %-9s %-9s\n",
-           "Scenario", "RuleHeat", "RulePoll", "RuleFlood", "NN-Heat", "NN-Poll", "NN-Flood");
-    printf("--------------------------------------------------------------------------------\n");
+    printf("%-25s | %-9s %-9s %-9s | %-9s %-9s %-9s | %-9s %-9s %-9s\n",
+           "Scenario",
+           "RuleHeat", "RulePoll", "RuleFlood",
+           "FP32-Heat", "FP32-Poll", "FP32-Fld",
+           "INT8-Heat", "INT8-Poll", "INT8-Fld");
+    printf("-------------------------------------------------------------------------------------------------------------------\n");
 
     for (int i = 0; i < 4; i++) {
         scenario_t *s = &scenarios[i];
@@ -61,12 +65,22 @@ int main(void) {
         nn_output_t nn_out;
         nn_predict(model, s->hr, hrv.rmssd, s->spo2, s->temp, s->hum, s->pm25, &nn_out);
 
-        printf("%-25s | %-9s %-9s %-9s | %-9.3f %-9.3f %-9.3f\n",
+        nn_output_t int8_out;
+        nn_predict_int8(&nn_default_model_int8, &nn_quant_params,
+                        s->hr, hrv.rmssd, s->spo2, s->temp, s->hum, s->pm25, &int8_out);
+
+        if (!nn_out.valid || !int8_out.valid) {
+            fprintf(stderr, "NN inference failed for scenario %s\n", s->name);
+            return 1;
+        }
+
+        printf("%-25s | %-9s %-9s %-9s | %-9.3f %-9.3f %-9.3f | %-9.3f %-9.3f %-9.3f\n",
                s->name,
                risk_level_to_string(rule_result.heat_risk),
                risk_level_to_string(rule_result.pollution_risk),
                risk_level_to_string(rule_result.flood_risk),
-               nn_out.heat_score, nn_out.pollution_score, nn_out.flood_score);
+               nn_out.heat_score, nn_out.pollution_score, nn_out.flood_score,
+               int8_out.heat_score, int8_out.pollution_score, int8_out.flood_score);
     }
     return 0;
 }

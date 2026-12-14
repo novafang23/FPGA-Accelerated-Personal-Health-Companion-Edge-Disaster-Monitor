@@ -2,7 +2,7 @@
 /* Source: nn_risk_model_int8.c.inc (SHA256: b2c46c7718addb9e) */
 /* Architecture: 6 -> 24 -> 16 -> 3 (SHIFT=15, M=(646, 425, 121)) */
 /* Worst-case |acc|: L1=36522, L2=84258, L3=100187 (fits signed 19-bit accumulator) */
-/* Accuracy vs nn_predict_int8 (N=5000): mean_err=0.002905, max_err=0.04210, class_agree=99.19% */
+/* Accuracy vs nn_predict_int8 (N=5000): mean_err=0.002905, max_err=0.04210, class_agree=98.98% */
 
 #ifndef NN_FPGA_BRAM_IMAGE_H
 #define NN_FPGA_BRAM_IMAGE_H

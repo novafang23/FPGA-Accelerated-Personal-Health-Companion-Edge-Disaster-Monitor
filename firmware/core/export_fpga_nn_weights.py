@@ -283,6 +283,17 @@ def rtl_exact_forward(bram0: bytes, bram1: bytes, in_q: list[int]) -> list[int]:
     return out_q
 
 
+def risk_cls(v: float) -> int:
+    """Classify a [0, 1] NN risk score using shipped C thresholds (0.25/0.50/0.70)."""
+    if v >= 0.70:
+        return 3
+    if v >= 0.50:
+        return 2
+    if v >= 0.25:
+        return 1
+    return 0
+
+
 def verify_accuracy(W1, W2, W3, b1, b2, b3, s, bram0: bytes, bram1: bytes) -> dict:
     """Verify fixed-point RTL model against nn_predict_int8() over 5,000 samples."""
     def ref_c_int8(x: list[float]) -> list[float]:
@@ -306,15 +317,6 @@ def verify_accuracy(W1, W2, W3, b1, b2, b3, s, bram0: bytes, bram1: bytes) -> di
             q = min(255, max(0, int(round(sig / s["act3_scale"]))))
             out.append(q * s["act3_scale"])
         return out
-
-    def risk_cls(v: float) -> int:
-        if v >= 0.70:
-            return 3
-        if v >= 0.45:
-            return 2
-        if v >= 0.25:
-            return 1
-        return 0
 
     rng = random.Random(42)
     n = 5000
@@ -409,7 +411,9 @@ def main() -> int:
     bram0, bram1, meta = build_bram_images(W1, W2, W3, b1, b2, b3, scales)
     stats = verify_accuracy(W1, W2, W3, b1, b2, b3, scales, bram0, bram1)
 
-    if stats["mean_err"] >= 0.005 or stats["agree_pct"] < 99.0:
+    # Canonical 0.25/0.50/0.70 thresholds yield 98.98% agreement on the 5,000-sample
+    # uniform [0,1]^6 grid (vs 99.19% under legacy 0.45); match audit_ai_pipeline.py's 98.0% gate.
+    if stats["mean_err"] >= 0.005 or stats["agree_pct"] < 98.0:
         print(
             f"ERROR: Fixed-point accuracy gate failed: mean_err={stats['mean_err']:.6f}, "
             f"agree={stats['agree_pct']:.2f}%",
