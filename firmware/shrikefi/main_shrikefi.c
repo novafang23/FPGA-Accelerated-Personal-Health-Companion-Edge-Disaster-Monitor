@@ -2431,7 +2431,11 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
                     * cannot tell a genuine 0 % (model ran, found nothing)
                     * from a missing verdict, because NNHEAT/NNPOLL/NNFLOOD
                     * read 0.000 in both cases. */
-                   "AIVALID=%u\n",
+                   "AIVALID=%u,"
+                   /* NNSRC/NNUS/WDTOK expose which INT8 backend executed
+                    * inference ("FPGA", "MCU", or "NONE"), inference latency
+                    * in microseconds, and ForgeFPGA watchdog health. */
+                   "NNSRC=%s,NNUS=%.1f,WDTOK=%u\n",
                    (unsigned)clin_assess.news2_score,
                    (unsigned)clin_assess.level,
                    (unsigned)clin_assess.alert_flags,
@@ -2447,7 +2451,10 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
                    (unsigned)clin_assess.news2_spo2_pts,
                    (unsigned)clin_assess.news2_rr_pts,
                    (unsigned)clin_assess.news2_temp_pts,
-                   (unsigned)(nn_risk.overall_risk != RISK_UNKNOWN));
+                   (unsigned)(nn_risk.overall_risk != RISK_UNKNOWN),
+                   nn_src_pub ? nn_src_pub : "NONE",
+                   (double)((isfinite(nn_us_pub) && nn_us_pub > 0.0f) ? nn_us_pub : 0.0f),
+                   (unsigned)(s_fpga_npu_ready && s_fpga_wdt_ok));
             fflush(stdout);
 
             /* Thread-safe state update for telemetry & system monitoring */

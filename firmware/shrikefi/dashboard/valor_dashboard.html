@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-W0Sl0zscTTeEPmXbQ0u2jyevApW9Nwfa1cX4SbJJ9ag='; style-src 'unsafe-inline'; connect-src 'self' http://192.168.4.1 ws: http://localhost:*; form-action 'self'; base-uri 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-PvCBllaK/ubJlQzVj3NTjh/LR/gBD2Z2JbOQxu5zQnk='; style-src 'unsafe-inline'; connect-src 'self' http://192.168.4.1 ws: http://localhost:*; form-action 'self'; base-uri 'none'; object-src 'none'">
 <title>VALOR — Edge Health &amp; Disaster Triage</title>
 <!--
   VALOR dashboard — single self-contained file.
@@ -677,7 +677,10 @@
 <div class="card" style="padding:20px 24px">
   <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:20px;flex-wrap:wrap;gap:8px">
     <div>
-      <div class="card-title" style="margin-bottom:3px">Multi-Hazard Risk Inference</div>
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px;flex-wrap:wrap">
+        <div class="card-title" style="margin-bottom:0">Multi-Hazard Risk Inference</div>
+        <span class="chip" id="ml-backend">SIMULATION</span>
+      </div>
       <div class="dim">On-device TinyML &middot; INT8 &middot; 6&rarr;24&rarr;16&rarr;3, 619 B weights &middot; no cloud</div>
     </div>
     <div class="faint" id="ml-note">MIMIC-III triage 94.11% &middot; MIMIC INT8/FP32 agreement 99.95% &middot; synthetic teacher agreement 88.39% (INT8) &middot; INT8/FP32 97.32%</div>
@@ -901,6 +904,7 @@ const V = {
   rHeat: 'UNKNOWN', rPoll: 'UNKNOWN', rFlood: 'UNKNOWN',
   cyclone: 'UNKNOWN', ptrend: null,
   nnHeat: null, nnPoll: null, nnFlood: null, aiValid: null,
+  nnSrc: null, nnUs: null, wdtOk: null,
   /* Device-status-page extras: NWS heat index, the SoftAP SSID of the board
      actually being polled (so two VALORs in a room are distinguishable), and
      the AQI ordinal the device computed. */
@@ -1622,6 +1626,7 @@ function clearLiveReadings() {
     level: 0, flags: 0, risk: 'UNKNOWN', rHeat: 'UNKNOWN',
     rPoll: 'UNKNOWN', rFlood: 'UNKNOWN', cyclone: 'UNKNOWN', ptrend: null,
     nnHeat: null, nnPoll: null, nnFlood: null, aiValid: null,
+    nnSrc: null, nnUs: null, wdtOk: null,
     heatIdx: 0, heatCat: '', aqi: -1,
   });
   ppgSeen = false;
@@ -1707,6 +1712,10 @@ function renderIdle() {
     $('g-' + k + '-val').style.color = 'var(--text-faint)';
     $('g-' + k).style.width = '0%';
     $('g-' + k + '-sub').textContent = '';
+  }
+  if ($('ml-backend')) {
+    $('ml-backend').textContent = '--';
+    $('ml-backend').style.color = 'var(--text-faint)';
   }
   if (mode === 'idle') {  /* a telemetry stall in live mode keeps the hours already received */
     if (typeof HIST !== 'undefined') HIST.reset();
@@ -2065,6 +2074,31 @@ function render() {
     $('storm-sub').textContent = 'BME280 \u00b7 calculating slope (needs 3h window)';
   }
 
+  const mlChip = $('ml-backend');
+  if (mlChip) {
+    if (mode === 'sim') {
+      mlChip.textContent = 'SIMULATION \u00b7 ILLUSTRATIVE';
+      mlChip.style.color = C.amber;
+    } else if (V.aiValid === 0 || V.nnSrc === 'NONE') {
+      mlChip.textContent = 'AI IDLE \u00b7 WAITING FOR HRV';
+      mlChip.style.color = 'var(--text-faint)';
+    } else if (V.nnSrc === 'FPGA') {
+      const usTxt = (typeof V.nnUs === 'number' && isFinite(V.nnUs)) ? V.nnUs.toFixed(1) : '--';
+      mlChip.textContent = 'FPGA NPU \u00b7 ' + usTxt + ' \u00b5s' + (V.wdtOk === false ? ' \u00b7 WDT FAULT' : '');
+      mlChip.style.color = (V.wdtOk === false) ? C.crimson : C.emerald;
+    } else if (V.nnSrc === 'MCU') {
+      const usTxt = (typeof V.nnUs === 'number' && isFinite(V.nnUs)) ? V.nnUs.toFixed(1) : '--';
+      mlChip.textContent = 'MCU INT8 FALLBACK \u00b7 ' + usTxt + ' \u00b5s';
+      mlChip.style.color = C.amber;
+    } else if (V.aiValid === 1) {
+      mlChip.textContent = 'ON-DEVICE INT8';
+      mlChip.style.color = 'var(--text-dim)';
+    } else {
+      mlChip.textContent = 'AI IDLE \u00b7 WAITING FOR HRV';
+      mlChip.style.color = 'var(--text-faint)';
+    }
+  }
+
   /* ── TinyML / Multi-hazard gauges ──
      Live mode uses the NN outputs the device streams. Simulation uses the
      profile values. Either way the number shown is a risk in 0-100%. */
@@ -2072,11 +2106,18 @@ function render() {
      published RMSSD, no environment) and its three outputs are zeros. Showing
      0.0 % would claim an all-clear for a hazard nobody assessed, so the gauges
      render the absence instead. Simulation has no AIVALID and keeps using the
-     profile values. */
+     profile values. When an individual axis score is negative (e.g.
+     NNPOLL=-1.000 when PMS5003 is absent), that channel was not assessed and
+     must render as "--" rather than clamping -100 to 0.0%. */
   const aiAbsent = V.aiValid === 0;
-  const heat  = aiAbsent ? null : (V.nnHeat  != null ? V.nnHeat  * 100 : V.heat);
-  const poll  = aiAbsent ? null : (V.nnPoll  != null ? V.nnPoll  * 100 : V.poll);
-  const flood = aiAbsent ? null : (V.nnFlood != null ? V.nnFlood * 100 : V.flood);
+  const axisScore = (nnVal, simVal) => {
+    if (aiAbsent) return null;
+    if (nnVal != null) return nnVal < 0 ? 'unassessed' : nnVal * 100;
+    return simVal;
+  };
+  const heat  = axisScore(V.nnHeat,  V.heat);
+  const poll  = axisScore(V.nnPoll,  V.poll);
+  const flood = axisScore(V.nnFlood, V.flood);
   const storm = V.cyclone === 'CRITICAL' ? 95 :
                 V.cyclone === 'HIGH' ? 70 :
                 (V.cyclone === 'MODERATE' || V.cyclone === 'ELEVATED') ? 40 :
@@ -2093,6 +2134,13 @@ function render() {
      reading beside 23 hourly averages and call the whole trace "24-hour". */
 }
 
+const GAUGE_DEFAULT_SUB = {
+  heat: 'heat index + physiological strain',
+  poll: 'PM2.5 burden',
+  flood: 'ambient cold-stress proxy',
+  storm: 'barometric tendency: --',
+};
+
 function setGauge(id, value, color, ruleRisk) {
   /* null means "the AI declined to score", which is not the same as 0 %. */
   if (value === null) {
@@ -2103,15 +2151,26 @@ function setGauge(id, value, color, ruleRisk) {
       (ruleRisk && ruleRisk !== 'UNKNOWN' ? ruleRisk.toLowerCase() : 'unknown');
     return;
   }
+  /* A negative NN axis score (e.g. NNPOLL=-1.000 when PMS5003 is absent)
+     means that axis was not assessed; never clamp -100 to 0.0%. */
+  if (value === 'unassessed') {
+    $('g-' + id + '-val').textContent = '--';
+    $('g-' + id + '-val').style.color = 'var(--text-faint)';
+    $('g-' + id).style.width = '0%';
+    const reason = (id === 'poll') ? 'PM2.5 sensor absent' : 'sensor absent';
+    $('g-' + id + '-sub').textContent = 'not assessed \u00b7 ' + reason + ' \u00b7 rule engine: ' +
+      (ruleRisk && ruleRisk !== 'UNKNOWN' ? ruleRisk.toLowerCase() : 'unknown');
+    return;
+  }
   const pctVal = clamp(value, 0, 100);
   $('g-' + id + '-val').textContent = pctVal.toFixed(1) + '%';
   $('g-' + id + '-val').style.color = color;
   const bar = $('g-' + id);
   bar.style.width = pctVal + '%';
   bar.style.background = color;
-  if (ruleRisk && ruleRisk !== 'UNKNOWN') {
-    $('g-' + id + '-sub').textContent = 'rule engine: ' + ruleRisk.toLowerCase();
-  }
+  $('g-' + id + '-sub').textContent = (ruleRisk && ruleRisk !== 'UNKNOWN')
+    ? 'rule engine: ' + ruleRisk.toLowerCase()
+    : (GAUGE_DEFAULT_SUB[id] || '');
 }
 
 /* ==========================================================================
@@ -2132,6 +2191,7 @@ function applyProfile(name) {
     n2hrPts: null, n2spo2Pts: null, n2rrPts: null, n2tempPts: null,
     hrvN: null,
     nnHeat: null, nnPoll: null, nnFlood: null, aiValid: null,
+    nnSrc: null, nnUs: null, wdtOk: null,
     rHeat: 'NORMAL', rPoll: 'NORMAL', rFlood: 'UNKNOWN',
   });
   if (typeof HIST !== 'undefined') HIST.generateSim(name);
@@ -2343,6 +2403,15 @@ function handleLine(line) {
     if (k.AIVALID !== undefined) V.aiValid = pts(k.AIVALID);
     if (k.NNPOLL)  V.nnPoll  = num(k.NNPOLL);
     if (k.NNFLOOD) V.nnFlood = num(k.NNFLOOD);
+    if (k.NNSRC !== undefined) V.nnSrc = k.NNSRC || null;
+    if (k.NNUS !== undefined) {
+      const u = parseFloat(k.NNUS);
+      V.nnUs = isFinite(u) ? u : null;
+    }
+    if (k.WDTOK !== undefined) {
+      const w = pts(k.WDTOK);
+      V.wdtOk = (w !== null) ? (w !== 0) : null;
+    }
     if (k.RHEAT)  V.rHeat  = k.RHEAT;
     if (k.RPOLL)  V.rPoll  = k.RPOLL;
     if (k.RFLOOD) V.rFlood = k.RFLOOD;
@@ -2601,6 +2670,9 @@ async function pollWifiStatus() {
     V.nnHeat  = (s.nnheat  !== undefined && s.nnheat  !== null) ? num(s.nnheat)  : null;
     V.nnPoll  = (s.nnpoll  !== undefined && s.nnpoll  !== null) ? num(s.nnpoll)  : null;
     V.nnFlood = (s.nnflood !== undefined && s.nnflood !== null) ? num(s.nnflood) : null;
+    V.nnSrc   = (typeof s.nnsrc === 'string' && s.nnsrc) ? s.nnsrc : null;
+    V.nnUs    = (s.nnus !== undefined && s.nnus !== null && isFinite(Number(s.nnus))) ? Number(s.nnus) : null;
+    V.wdtOk   = (s.wdtok === true) ? true : ((s.wdtok === false) ? false : null);
     V.rHeat   = s.rheat  || 'UNKNOWN';
     V.rPoll   = s.rpoll  || 'UNKNOWN';
     V.rFlood  = s.rflood || 'UNKNOWN';
@@ -2892,6 +2964,7 @@ function enterIdle() {
     pi: 0, level: 0, flags: 0, risk: 'UNKNOWN',
     rHeat: 'UNKNOWN', rPoll: 'UNKNOWN', rFlood: 'UNKNOWN',
     nnHeat: null, nnPoll: null, nnFlood: null, aiValid: null,
+    nnSrc: null, nnUs: null, wdtOk: null,
   });
   lastTelemetryAt = 0;
   liveNoData = false;

@@ -30,6 +30,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -118,6 +119,15 @@ window.onerror = function (m) { window.__err = String(m); };
          render rather than being suppressed. */
       V.contact = true; V.hr = 72; V.spo2 = 98; V.hrv = 45; V.sqi = 90;
       handleLine('[TRIAGE] NEWS2=4,LEVEL=2,FLAGS=0x00,RISK=HIGH,NNHEAT=0.250,NNPOLL=0.100,NNFLOOD=0.050,RHEAT=MODERATE,RPOLL=NORMAL,RFLOOD=NORMAL,PSI=0.00,AHA=0.00,CYCLONE=UNKNOWN,PTREND=0.00,HRPTS=0,SPO2PTS=0,RRPTS=0,AIVALID=1');
+    } else if (new URLSearchParams(location.search).get('case') === 'ai_pm_unassessed') {
+      /* PMS5003 absent (pm25 < 0) while AIVALID=1: NNPOLL=-1.000 is the
+         wire sentinel for "not assessed", never 0.0% or -100.0%. */
+      V.contact = true; V.hr = 72; V.spo2 = 98; V.hrv = 45; V.sqi = 90;
+      handleLine('[TRIAGE] NEWS2=2,LEVEL=1,FLAGS=0x00,RISK=MODERATE,NNHEAT=0.250,NNPOLL=-1.000,NNFLOOD=0.050,RHEAT=MODERATE,RPOLL=UNKNOWN,RFLOOD=NORMAL,PSI=0.00,AHA=0.00,CYCLONE=UNKNOWN,PTREND=0.00,HRPTS=0,SPO2PTS=0,RRPTS=0,TEMPPTS=0,AIVALID=1,NNSRC=FPGA,NNUS=129.2,WDTOK=1');
+    } else if (new URLSearchParams(location.search).get('case') === 'ai_mcu_fallback') {
+      /* MCU INT8 fallback telemetry and valid pollution risk score. */
+      V.contact = true; V.hr = 72; V.spo2 = 98; V.hrv = 45; V.sqi = 90;
+      handleLine('[TRIAGE] NEWS2=2,LEVEL=1,FLAGS=0x00,RISK=MODERATE,NNHEAT=0.250,NNPOLL=0.120,NNFLOOD=0.050,RHEAT=MODERATE,RPOLL=NORMAL,RFLOOD=NORMAL,PSI=0.00,AHA=0.00,CYCLONE=UNKNOWN,PTREND=0.00,HRPTS=0,SPO2PTS=0,RRPTS=0,TEMPPTS=0,AIVALID=1,NNSRC=MCU,NNUS=420.0,WDTOK=1');
     } else {
       V.hr = 72; V.spo2 = 98; V.hrv = 42; V.rr = 15; V.sqi = 95; V.pi = 1.2;
       V.news2 = 0; V.risk = 'NORMAL'; V.level = 0; V.flags = 0; V.contact = true;
@@ -143,6 +153,9 @@ window.onerror = function (m) { window.__err = String(m); };
       hrv: txt('v-hrv'), hrvNote: txt('hrv-note'), hrvNumCol: col('v-hrv'),
       mHrv: txt('m-hrv'),
       gHeat: txt('g-heat-val'), gPoll: txt('g-poll-val'), gFlood: txt('g-flood-val'),
+      gPollSub: txt('g-poll-sub'), gPollCol: col('g-poll-val'),
+      gPollBarWidth: document.getElementById('g-poll') ? document.getElementById('g-poll').style.width : '<missing>',
+      mlBackend: txt('ml-backend'),
       rr: txt('v-rr'), rrNumCol: col('v-rr'), rrNote: txt('rr-note'),
       pi: txt('m-pi'), idleRrNote: idleRrNote, hrSource: txt('hr-source'),
       psi: txt('psi-val'), aha: txt('aha-val'),
@@ -295,6 +308,12 @@ window.onerror = function (m) { window.__err = String(m); };
             pressure: 1013.2, ptrend: 0.0,
             news2: 0, level: 0, flags: 0,
             risk: mockContact ? 'NORMAL' : 'UNKNOWN',
+            aivalid: mockContact,
+            nnheat: 0.25, nnpoll: -1.0, nnflood: 0.05,
+            rheat: 'MODERATE', rpoll: 'UNKNOWN', rflood: 'NORMAL',
+            nnsrc: mockContact ? 'FPGA' : 'NONE',
+            nnus: mockContact ? 129.2 : 0.0,
+            wdtok: mockContact,
             storm: 'NORMAL', sos: 'IDLE', trigger: 'none',
             loc: 'UNSET', motion: 0.1, fall: 'MONITORING',
             contact: mockContact, up: 100
@@ -332,6 +351,9 @@ window.onerror = function (m) { window.__err = String(m); };
         hr: txt('v-hr'),
         spo2: txt('v-spo2'),
         contact: V.contact,
+        gPoll: txt('g-poll-val'),
+        gPollSub: txt('g-poll-sub'),
+        mlBackend: txt('ml-backend'),
         ppgVal: (pushedSamples.length > 0) ? pushedSamples[pushedSamples.length - 1] : 0
       };
 
@@ -385,7 +407,7 @@ def render(case, extra=None, probe=PROBE):
         raise RuntimeError("CSP script-src policy missing")
     html = html.replace("</body>", probe + "\n</body>", 1)
     with tempfile.NamedTemporaryFile("w", suffix=".html", delete=False,
-                                     encoding="utf-8", dir=str(SRC.parent)) as fh:
+                                     encoding="utf-8") as fh:
         fh.write(html)
         tmp = Path(fh.name)
     params = {"case": case}
@@ -409,7 +431,12 @@ def render(case, extra=None, probe=PROBE):
             raw = raw.replace(a, b)
         return json.loads(raw)
     finally:
-        tmp.unlink(missing_ok=True)
+        for _ in range(10):
+            try:
+                tmp.unlink(missing_ok=True)
+                break
+            except PermissionError:
+                time.sleep(0.05)
 
 
 def rgb(hexcol):
@@ -443,7 +470,7 @@ def check(case, r, expect):
 
 verify_gzip_header_sync()
 failures = []
-for case in ("zero", "healthy", "hrv_settle", "device_pts", "ai_declined", "ai_scored", "nofinger", "sensor_missing", "ambient", "freezing", "pi", "stale",
+for case in ("zero", "healthy", "hrv_settle", "device_pts", "ai_declined", "ai_scored", "ai_pm_unassessed", "ai_mcu_fallback", "nofinger", "sensor_missing", "ambient", "freezing", "pi", "stale",
              "pm_published", "pm_nodata", "pm_humid"):
     try:
         r = render(case)
@@ -520,6 +547,10 @@ for case in ("zero", "healthy", "hrv_settle", "device_pts", "ai_declined", "ai_s
         expect = {"gHeat": "--", "gPoll": "--", "gFlood": "--"}
     elif case == "ai_scored":
         expect = {"gHeat": "25.0%", "gPoll": "10.0%", "gFlood": "5.0%"}
+    elif case == "ai_pm_unassessed":
+        expect = {"gHeat": "25.0%", "gPoll": "--", "gFlood": "5.0%"}
+    elif case == "ai_mcu_fallback":
+        expect = {"gHeat": "25.0%", "gPoll": "12.0%", "gFlood": "5.0%"}
     elif case == "pm_published":
         # The published (corrected) value is the headline; the raw sensor value
         # and the confidence code sit under it.
@@ -550,6 +581,22 @@ for case in ("zero", "healthy", "hrv_settle", "device_pts", "ai_declined", "ai_s
         }
 
     bad = check(case, r, expect)
+
+    if case == "ai_pm_unassessed":
+        if "not assessed" not in r.get("gPollSub", "").lower():
+            bad.append("  gPollSub: expected 'not assessed', got %r" % r.get("gPollSub"))
+        if neutral and r.get("gPollCol") != neutral:
+            bad.append("  gPollCol: unassessed pollution painted %s, expected neutral %s"
+                       % (r.get("gPollCol"), neutral))
+        if r.get("gPollBarWidth") != "0%":
+            bad.append("  gPollBarWidth: expected '0%%', got %r" % r.get("gPollBarWidth"))
+        ml = r.get("mlBackend", "")
+        if "FPGA" not in ml or "129.2" not in ml:
+            bad.append("  mlBackend: expected 'FPGA' and '129.2', got %r" % ml)
+    elif case == "ai_mcu_fallback":
+        ml = r.get("mlBackend", "")
+        if "MCU" not in ml or "420.0" not in ml:
+            bad.append("  mlBackend: expected 'MCU' and '420.0', got %r" % ml)
 
     # An absent reading must not be painted in an alarm colour.
     if case == "zero" and neutral:
@@ -699,6 +746,13 @@ for case, extra in state_cases:
             bad.append("  wifi: expected contact true in live phase")
         if not live.get("ppgVal"):
             bad.append("  wifi: expected non-zero PPG sample during contact")
+        if live.get("gPoll") != "--":
+            bad.append("  wifi: expected unassessed pollution '--', got %r" % live.get("gPoll"))
+        if "not assessed" not in live.get("gPollSub", "").lower():
+            bad.append("  wifi: expected 'not assessed' in gPollSub, got %r" % live.get("gPollSub"))
+        wifi_ml = live.get("mlBackend", "")
+        if "FPGA" not in wifi_ml or "129.2" not in wifi_ml:
+            bad.append("  wifi: expected 'FPGA' and '129.2' in mlBackend, got %r" % wifi_ml)
 
         nocontact = r.get("wifiNoContact") or {}
         if nocontact.get("hr") not in ("\u2014", "--"):

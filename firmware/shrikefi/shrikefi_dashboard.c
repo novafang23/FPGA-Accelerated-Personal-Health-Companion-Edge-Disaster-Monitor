@@ -1227,46 +1227,57 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     
     int ax1_x = UI_MARGIN + UI_CARD_PAD, ax1_y = r4_y + 36;
     SelectObject(hdcMem, g_font_small);
-    SetTextColor(hdcMem, COL_TEXT_MAIN);
     char szRisk1[64];
     /* A zero is only meaningful when the INT8 model actually ran. If it
      * declined (no published RMSSD, no environment) it reports RISK_UNKNOWN and
      * leaves the scores at 0, so "0.0% (NORMAL)" would be an all-clear for a
      * hazard nobody assessed. Show the absence instead. */
     int ai_declined = (g_state.overall_ai_risk == RISK_UNKNOWN);
-    COLORREF cR1 = ai_declined ? COL_TEXT_MUTED : (g_state.heat_risk_pct > 70.0f) ? COL_RED : (g_state.heat_risk_pct > 35.0f) ? COL_AMBER : COL_GREEN_BRT;
+    int heat_unassessed = (!ai_declined && g_state.heat_risk_pct < 0.0f);
+    COLORREF cR1 = (ai_declined || heat_unassessed) ? COL_TEXT_MUTED : (g_state.heat_risk_pct > 70.0f) ? COL_RED : (g_state.heat_risk_pct > 35.0f) ? COL_AMBER : COL_GREEN_BRT;
+    SetTextColor(hdcMem, (ai_declined || heat_unassessed) ? COL_TEXT_MUTED : COL_TEXT_MAIN);
     if (ai_declined) {
         snprintf(szRisk1, sizeof(szRisk1), "HEAT STROKE RISK: -- (AI declined: no HRV)");
+    } else if (heat_unassessed) {
+        snprintf(szRisk1, sizeof(szRisk1), "HEAT STROKE RISK: -- (not assessed)");
     } else {
         snprintf(szRisk1, sizeof(szRisk1), "HEAT STROKE RISK: %.1f%% (%s)", g_state.heat_risk_pct,
                  (g_state.heat_risk_pct > 70.0f) ? "CRITICAL" : (g_state.heat_risk_pct > 35.0f) ? "ELEVATED" : "NORMAL");
     }
     TextOutA(hdcMem, ax1_x, ax1_y, szRisk1, strlen(szRisk1));
-    DrawProgressBar(hdcMem, ax1_x, ax1_y + 20, meter_w, meter_h, ai_declined ? 0.0f : g_state.heat_risk_pct, cR1);
+    DrawProgressBar(hdcMem, ax1_x, ax1_y + 20, meter_w, meter_h, (ai_declined || heat_unassessed) ? 0.0f : g_state.heat_risk_pct, cR1);
     
     int ax2_x = 452, ax2_y = r4_y + 36;
-    COLORREF cR2 = ai_declined ? COL_TEXT_MUTED : (g_state.pollution_risk_pct > 70.0f) ? COL_RED : (g_state.pollution_risk_pct > 35.0f) ? COL_AMBER : COL_GREEN_BRT;
+    int poll_unassessed = (!ai_declined && g_state.pollution_risk_pct < 0.0f);
+    COLORREF cR2 = (ai_declined || poll_unassessed) ? COL_TEXT_MUTED : (g_state.pollution_risk_pct > 70.0f) ? COL_RED : (g_state.pollution_risk_pct > 35.0f) ? COL_AMBER : COL_GREEN_BRT;
     char szRisk2[64];
+    SetTextColor(hdcMem, (ai_declined || poll_unassessed) ? COL_TEXT_MUTED : COL_TEXT_MAIN);
     if (ai_declined) {
         snprintf(szRisk2, sizeof(szRisk2), "POLLUTION / SMOG RISK: -- (AI declined)");
+    } else if (poll_unassessed) {
+        snprintf(szRisk2, sizeof(szRisk2), "POLLUTION / SMOG RISK: -- (no PM2.5 sensor)");
     } else {
         snprintf(szRisk2, sizeof(szRisk2), "POLLUTION / SMOG RISK: %.1f%% (%s)", g_state.pollution_risk_pct,
                  (g_state.pollution_risk_pct > 70.0f) ? "CRITICAL" : (g_state.pollution_risk_pct > 35.0f) ? "ELEVATED" : "NORMAL");
     }
     TextOutA(hdcMem, ax2_x, ax2_y, szRisk2, strlen(szRisk2));
-    DrawProgressBar(hdcMem, ax2_x, ax2_y + 20, meter_w, meter_h, ai_declined ? 0.0f : g_state.pollution_risk_pct, cR2);
+    DrawProgressBar(hdcMem, ax2_x, ax2_y + 20, meter_w, meter_h, (ai_declined || poll_unassessed) ? 0.0f : g_state.pollution_risk_pct, cR2);
     
     int ax3_x = 868, ax3_y = r4_y + 36;
-    COLORREF cR3 = ai_declined ? COL_TEXT_MUTED : (g_state.flood_risk_pct > 70.0f) ? COL_RED : (g_state.flood_risk_pct > 35.0f) ? COL_AMBER : COL_GREEN_BRT;
+    int flood_unassessed = (!ai_declined && g_state.flood_risk_pct < 0.0f);
+    COLORREF cR3 = (ai_declined || flood_unassessed) ? COL_TEXT_MUTED : (g_state.flood_risk_pct > 70.0f) ? COL_RED : (g_state.flood_risk_pct > 35.0f) ? COL_AMBER : COL_GREEN_BRT;
     char szRisk3[64];
+    SetTextColor(hdcMem, (ai_declined || flood_unassessed) ? COL_TEXT_MUTED : COL_TEXT_MAIN);
     if (ai_declined) {
         snprintf(szRisk3, sizeof(szRisk3), "FLOOD / COLD SHOCK: -- (AI declined)");
+    } else if (flood_unassessed) {
+        snprintf(szRisk3, sizeof(szRisk3), "FLOOD / COLD SHOCK: -- (not assessed)");
     } else {
         snprintf(szRisk3, sizeof(szRisk3), "FLOOD / COLD SHOCK: %.1f%% (%s)", g_state.flood_risk_pct,
                  (g_state.flood_risk_pct > 70.0f) ? "CRITICAL" : (g_state.flood_risk_pct > 35.0f) ? "ELEVATED" : "NORMAL");
     }
     TextOutA(hdcMem, ax3_x, ax3_y, szRisk3, strlen(szRisk3));
-    DrawProgressBar(hdcMem, ax3_x, ax3_y + 20, meter_w, meter_h, g_state.flood_risk_pct, cR3);
+    DrawProgressBar(hdcMem, ax3_x, ax3_y + 20, meter_w, meter_h, (ai_declined || flood_unassessed) ? 0.0f : g_state.flood_risk_pct, cR3);
     
     SelectObject(hdcMem, g_font_small);
     SetTextColor(hdcMem, COL_TEXT_MUTED);
