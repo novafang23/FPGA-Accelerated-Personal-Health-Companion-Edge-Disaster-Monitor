@@ -1165,7 +1165,7 @@ def render_markdown_report(metrics: dict[str, Any]) -> str:
         f"| **MIMIC-III Heatwave `(45°C, 60%, 35)`** | {mh['n']:,} | MCU-INT8 ↔ FPGA-RTL | `{mh['int8_vs_fpga']['mean_mae']:.6f}` | `{mh['int8_vs_fpga']['max_err']:.5f}` | **{mh['int8_vs_fpga']['tier_agree_pct']:.2f}%** | {mh['int8_vs_fpga']['joint_tier_agree_pct']:.2f}% |",
         f"| **MIMIC-III Smog `(25°C, 70%, 350)`** | {ms['n']:,} | MCU-INT8 ↔ FPGA-RTL | `{ms['int8_vs_fpga']['mean_mae']:.6f}` | `{ms['int8_vs_fpga']['max_err']:.5f}` | **{ms['int8_vs_fpga']['tier_agree_pct']:.2f}%** | {ms['int8_vs_fpga']['joint_tier_agree_pct']:.2f}% |",
         "",
-        f"> **Threshold Drift Finding:** Note the difference on the 5,000-sample uniform `[0,1]^6` grid between the legacy `0.45` HIGH threshold (`{u5['int8_vs_fpga_legacy_045']['tier_agree_pct']:.2f}%`) in `export_fpga_nn_weights.py:313` and the canonical shipped `0.50` HIGH threshold (`{u5['int8_vs_fpga']['tier_agree_pct']:.2f}%`). Both exceed 99%, but `export_fpga_nn_weights.py` should match `disaster_risk_engine.c` (`0.25 / 0.50 / 0.70`).",
+        f"> **Threshold Drift Finding:** Note the difference on the 5,000-sample uniform `[0,1]^6` grid between the legacy `0.45` HIGH threshold (`{u5['int8_vs_fpga_legacy_045']['tier_agree_pct']:.2f}%`) in `export_fpga_nn_weights.py:313` and the canonical shipped `0.50` HIGH threshold (`{u5['int8_vs_fpga']['tier_agree_pct']:.2f}%`). Both remain near 99% (exceeding 98%), and `export_fpga_nn_weights.py` should match `disaster_risk_engine.c` (`0.25 / 0.50 / 0.70`).",
         "",
         "---",
         "",

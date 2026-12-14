@@ -125,8 +125,127 @@ class TestAuditAiPipeline(unittest.TestCase):
             report_text = report_path.read_text(encoding="utf-8")
             self.assertIn("AI System Audit", report_text)
             self.assertIn("nnbench", report_text)
+            self.assertIn("[main_shrikefi.c](../firmware/shrikefi/main_shrikefi.c)", report_text)
+            self.assertNotIn("Both exceed 99%", report_text)
             payload = json.loads(buf.getvalue())
             self.assertEqual(payload["synthetic_val"]["n"], 7000)
+
+    def test_normalize_features_bounds_and_midpoint(self) -> None:
+        self.assertEqual(aap.normalize_features(40.0, 1.0, 70.0, -10.0, 0.0, 0.0), [0.0] * 6)
+        self.assertEqual(aap.normalize_features(10.0, 0.0, 50.0, -30.0, -5.0, -1.0), [0.0] * 6)
+        self.assertEqual(aap.normalize_features(200.0, 100.0, 100.0, 55.0, 100.0, 500.0), [1.0] * 6)
+        self.assertEqual(aap.normalize_features(250.0, 150.0, 105.0, 70.0, 110.0, 800.0), [1.0] * 6)
+        mid = aap.normalize_features(120.0, 50.5, 85.0, 22.5, 50.0, 250.0)
+        for v in mid:
+            self.assertAlmostEqual(v, 0.5, places=7)
+
+    def test_teacher_functions_guards_and_unguarded_warm_flood(self) -> None:
+        self.assertEqual(aap.ctsi_teacher(150.0, 5.0, 26.5, 80.0), 0.0)
+        self.assertAlmostEqual(aap.ctsi_teacher(140.0, 8.0, 50.0, 65.0), 0.90, places=6)
+        self.assertEqual(aap.prsi_teacher(140.0, 85.0, 35.0, 8.0), 0.0)
+        self.assertAlmostEqual(aap.prsi_teacher(72.0, 98.0, 250.0, 45.0), 0.30, places=6)
+        # Flood teacher has no warm-temperature guard: heatstroke vitals at 47 C score 0.50 (HIGH)
+        self.assertAlmostEqual(aap.flood_teacher(155.0, 47.0, 6.0), 0.50, places=6)
+        self.assertAlmostEqual(aap.flood_teacher(45.0, -2.0, 6.0), 0.90, places=6)
+
+    def test_c_rule_engine_mirrors(self) -> None:
+        # NWS Rothfusz heat index: <27 passthrough, dry adjustment (<13% RH), humid adjustment, 58 C clamp
+        self.assertEqual(aap.calculate_nws_heat_index(25.0, 80.0), 25.0)
+        dry_hi = aap.calculate_nws_heat_index(35.0, 10.0)
+        self.assertLess(dry_hi, 35.0)
+        self.assertGreater(dry_hi, 30.0)
+        humid_hi = aap.calculate_nws_heat_index(28.0, 90.0)
+        self.assertGreater(humid_hi, 30.0)
+        self.assertEqual(aap.calculate_nws_heat_index(50.0, 90.0), 58.0)
+
+        # EPA 2024 PM2.5 AQI breakpoints
+        self.assertEqual(aap.epa_pm25_aqi(-1.0), -1)
+        self.assertEqual(aap.epa_pm25_aqi(0.0), 0)
+        self.assertEqual(aap.epa_pm25_aqi(9.0), 50)
+        self.assertEqual(aap.epa_pm25_aqi(35.4), 100)
+        self.assertEqual(aap.epa_pm25_aqi(55.4), 150)
+        self.assertEqual(aap.epa_pm25_aqi(125.4), 200)
+        self.assertEqual(aap.epa_pm25_aqi(225.4), 300)
+        self.assertEqual(aap.epa_pm25_aqi(400.0), 500)
+
+        # Heat tier: <27 guard vs Rothfusz heatwave & linear-proxy divergence
+        self.assertEqual(aap.c_rule_heat_tier(150.0, 5.0, 26.5, 80.0), 0)
+        self.assertEqual(aap.c_rule_heat_tier(140.0, 8.0, 50.0, 65.0), 3)
+        self.assertEqual(aap.c_rule_heat_tier(100.0, 30.0, 36.0, 45.0), 1)
+        self.assertEqual(aap.c_rule_heat_tier(100.0, 30.0, 42.0, 40.0), 2)
+        self.assertAlmostEqual(aap.ctsi_teacher(100.0, 30.0, 42.0, 40.0), 0.40, places=6)
+
+        # Pollution tier: negative UNKNOWN, <=35 clean guard, EPA AQI floor escalation
+        self.assertEqual(aap.c_rule_pollution_tier(120.0, 85.0, -1.0, 10.0), -1)
+        self.assertEqual(aap.c_rule_pollution_tier(140.0, 85.0, 35.0, 8.0), 0)
+        self.assertEqual(aap.c_rule_pollution_tier(72.0, 98.0, 250.0, 45.0), 3)
+
+        # Flood tier: skin-temp CRITICAL vs ambient proxy HIGH cap vs out-of-range UNKNOWN
+        self.assertEqual(aap.c_rule_flood_tier(45.0, 25.0, 50.0, 6.0, skin_temp=24.5), 3)
+        self.assertEqual(aap.c_rule_flood_tier(45.0, -2.0, 90.0, 6.0, skin_temp=0.0), 2)
+        self.assertEqual(aap.c_rule_flood_tier(72.0, -25.0, 50.0, 45.0, skin_temp=0.0), -1)
+
+    def test_run_check_rejects_failures(self) -> None:
+        def make_valid_metrics() -> dict:
+            return {
+                "bram_matches_exporter": True,
+                "synthetic_val": {
+                    "n": 7000,
+                    "int8_vs_fpga": {"tier_agree_pct": 99.0},
+                    "fp32_vs_int8": {"tier_agree_pct": 97.0},
+                },
+                "mimic_normal": {
+                    "n": 16387,
+                    "fp32_vs_int8": {"joint_tier_agree_pct": 99.9},
+                    "int8_vs_fpga": {"tier_agree_pct": 99.9},
+                },
+            }
+
+        ok, errs = aap.run_check(make_valid_metrics())
+        self.assertTrue(ok)
+        self.assertEqual(errs, [])
+
+        bad_bram = make_valid_metrics()
+        bad_bram["bram_matches_exporter"] = False
+        ok, errs = aap.run_check(bad_bram)
+        self.assertFalse(ok)
+        self.assertTrue(any("nn_bram0_init.hex" in e for e in errs))
+
+        bad_synth_n = make_valid_metrics()
+        bad_synth_n["synthetic_val"]["n"] = 123
+        ok, errs = aap.run_check(bad_synth_n)
+        self.assertFalse(ok)
+        self.assertTrue(any("n=7000" in e for e in errs))
+
+        bad_fpga_agree = make_valid_metrics()
+        bad_fpga_agree["synthetic_val"]["int8_vs_fpga"]["tier_agree_pct"] = 97.9
+        ok, errs = aap.run_check(bad_fpga_agree)
+        self.assertFalse(ok)
+        self.assertTrue(any("98.0%" in e for e in errs))
+
+        bad_fp32_agree = make_valid_metrics()
+        bad_fp32_agree["synthetic_val"]["fp32_vs_int8"]["tier_agree_pct"] = 94.5
+        ok, errs = aap.run_check(bad_fp32_agree)
+        self.assertFalse(ok)
+        self.assertTrue(any("95.0%" in e for e in errs))
+
+        bad_mimic_n = make_valid_metrics()
+        bad_mimic_n["mimic_normal"]["n"] = 100
+        ok, errs = aap.run_check(bad_mimic_n)
+        self.assertFalse(ok)
+        self.assertTrue(any("16387" in e for e in errs))
+
+        bad_mimic_fp32 = make_valid_metrics()
+        bad_mimic_fp32["mimic_normal"]["fp32_vs_int8"]["joint_tier_agree_pct"] = 98.5
+        ok, errs = aap.run_check(bad_mimic_fp32)
+        self.assertFalse(ok)
+        self.assertTrue(any("99.0%" in e for e in errs))
+
+        bad_mimic_fpga = make_valid_metrics()
+        bad_mimic_fpga["mimic_normal"]["int8_vs_fpga"]["tier_agree_pct"] = 97.0
+        ok, errs = aap.run_check(bad_mimic_fpga)
+        self.assertFalse(ok)
+        self.assertTrue(any("98.0%" in e for e in errs))
 
 
 if __name__ == "__main__":

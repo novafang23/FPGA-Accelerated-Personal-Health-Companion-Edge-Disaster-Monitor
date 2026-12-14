@@ -79,7 +79,7 @@ Project VALOR runs **one active TinyML neural network** on-device: a 619-paramet
 | **MIMIC-III Heatwave `(45°C, 60%, 35)`** | 16,387 | MCU-INT8 ↔ FPGA-RTL | `0.003041` | `0.03827` | **99.63%** | 98.90% |
 | **MIMIC-III Smog `(25°C, 70%, 350)`** | 16,387 | MCU-INT8 ↔ FPGA-RTL | `0.002076` | `0.02679` | **99.57%** | 98.71% |
 
-> **Threshold Drift Finding:** Note the difference on the 5,000-sample uniform `[0,1]^6` grid between the legacy `0.45` HIGH threshold (`99.19%`) in `export_fpga_nn_weights.py:313` and the canonical shipped `0.50` HIGH threshold (`98.98%`). Both exceed 99%, but `export_fpga_nn_weights.py` should match `disaster_risk_engine.c` (`0.25 / 0.50 / 0.70`).
+> **Threshold Drift Finding:** Note the difference on the 5,000-sample uniform `[0,1]^6` grid between the legacy `0.45` HIGH threshold (`99.19%`) in `export_fpga_nn_weights.py:313` and the canonical shipped `0.50` HIGH threshold (`98.98%`). Both remain near 99% (exceeding 98%), and `export_fpga_nn_weights.py` should match `disaster_risk_engine.c` (`0.25 / 0.50 / 0.70`).
 
 ---
 
