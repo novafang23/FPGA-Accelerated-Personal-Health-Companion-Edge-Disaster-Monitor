@@ -128,6 +128,17 @@ window.onerror = function (m) { window.__err = String(m); };
       /* MCU INT8 fallback telemetry and valid pollution risk score. */
       V.contact = true; V.hr = 72; V.spo2 = 98; V.hrv = 45; V.sqi = 90;
       handleLine('[TRIAGE] NEWS2=2,LEVEL=1,FLAGS=0x00,RISK=MODERATE,NNHEAT=0.250,NNPOLL=0.120,NNFLOOD=0.050,RHEAT=MODERATE,RPOLL=NORMAL,RFLOOD=NORMAL,PSI=0.00,AHA=0.00,CYCLONE=UNKNOWN,PTREND=0.00,HRPTS=0,SPO2PTS=0,RRPTS=0,TEMPPTS=0,AIVALID=1,NNSRC=MCU,NNUS=420.0,WDTOK=1');
+    } else if (new URLSearchParams(location.search).get('case') === 'ai_resting_pm_unassessed') {
+      /* Resting baseline (Heat=NORMAL, Flood=NORMAL) with absent PM2.5:
+         AIVALID=1 (model ran) must surface Heat/Flood % and FPGA NPU,
+         while NNPOLL=-1.000 stays '--' (not assessed). */
+      V.contact = true; V.hr = 72; V.spo2 = 98; V.hrv = 45; V.sqi = 90;
+      handleLine('[TRIAGE] NEWS2=0,LEVEL=0,FLAGS=0x00,RISK=UNKNOWN,NNHEAT=0.050,NNPOLL=-1.000,NNFLOOD=0.050,RHEAT=NORMAL,RPOLL=UNKNOWN,RFLOOD=NORMAL,PSI=0.00,AHA=0.00,CYCLONE=UNKNOWN,PTREND=0.00,HRPTS=0,SPO2PTS=0,RRPTS=0,TEMPPTS=0,AIVALID=1,NNSRC=FPGA,NNUS=129.2,WDTOK=1');
+    } else if (new URLSearchParams(location.search).get('case') === 'ai_legacy_aivalid0_fpga') {
+      /* Legacy stream where AIVALID=0 accompanies NNSRC=FPGA: #ml-backend
+         must still surface the active FPGA NPU telemetry before AI IDLE. */
+      V.contact = true; V.hr = 72; V.spo2 = 98; V.hrv = 45; V.sqi = 90;
+      handleLine('[TRIAGE] NEWS2=0,LEVEL=0,FLAGS=0x00,RISK=UNKNOWN,NNHEAT=0.050,NNPOLL=-1.000,NNFLOOD=0.050,RHEAT=NORMAL,RPOLL=UNKNOWN,RFLOOD=NORMAL,PSI=0.00,AHA=0.00,CYCLONE=UNKNOWN,PTREND=0.00,HRPTS=0,SPO2PTS=0,RRPTS=0,TEMPPTS=0,AIVALID=0,NNSRC=FPGA,NNUS=129.2,WDTOK=1');
     } else {
       V.hr = 72; V.spo2 = 98; V.hrv = 42; V.rr = 15; V.sqi = 95; V.pi = 1.2;
       V.news2 = 0; V.risk = 'NORMAL'; V.level = 0; V.flags = 0; V.contact = true;
@@ -470,7 +481,7 @@ def check(case, r, expect):
 
 verify_gzip_header_sync()
 failures = []
-for case in ("zero", "healthy", "hrv_settle", "device_pts", "ai_declined", "ai_scored", "ai_pm_unassessed", "ai_mcu_fallback", "nofinger", "sensor_missing", "ambient", "freezing", "pi", "stale",
+for case in ("zero", "healthy", "hrv_settle", "device_pts", "ai_declined", "ai_scored", "ai_pm_unassessed", "ai_mcu_fallback", "ai_resting_pm_unassessed", "ai_legacy_aivalid0_fpga", "nofinger", "sensor_missing", "ambient", "freezing", "pi", "stale",
              "pm_published", "pm_nodata", "pm_humid"):
     try:
         r = render(case)
@@ -551,6 +562,10 @@ for case in ("zero", "healthy", "hrv_settle", "device_pts", "ai_declined", "ai_s
         expect = {"gHeat": "25.0%", "gPoll": "--", "gFlood": "5.0%"}
     elif case == "ai_mcu_fallback":
         expect = {"gHeat": "25.0%", "gPoll": "12.0%", "gFlood": "5.0%"}
+    elif case == "ai_resting_pm_unassessed":
+        expect = {"gHeat": "5.0%", "gPoll": "--", "gFlood": "5.0%"}
+    elif case == "ai_legacy_aivalid0_fpga":
+        expect = {"gHeat": "--", "gPoll": "--", "gFlood": "--"}
     elif case == "pm_published":
         # The published (corrected) value is the headline; the raw sensor value
         # and the confidence code sit under it.
@@ -597,6 +612,16 @@ for case in ("zero", "healthy", "hrv_settle", "device_pts", "ai_declined", "ai_s
         ml = r.get("mlBackend", "")
         if "MCU" not in ml or "420.0" not in ml:
             bad.append("  mlBackend: expected 'MCU' and '420.0', got %r" % ml)
+    elif case == "ai_resting_pm_unassessed":
+        if "not assessed" not in r.get("gPollSub", "").lower():
+            bad.append("  gPollSub: expected 'not assessed', got %r" % r.get("gPollSub"))
+        ml = r.get("mlBackend", "")
+        if "FPGA" not in ml or "129.2" not in ml:
+            bad.append("  mlBackend: expected 'FPGA' and '129.2', got %r" % ml)
+    elif case == "ai_legacy_aivalid0_fpga":
+        ml = r.get("mlBackend", "")
+        if "FPGA" not in ml or "129.2" not in ml:
+            bad.append("  mlBackend: expected 'FPGA' and '129.2', got %r" % ml)
 
     # An absent reading must not be painted in an alarm colour.
     if case == "zero" and neutral:

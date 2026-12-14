@@ -203,6 +203,7 @@ typedef struct {
     float pollution_risk_pct;
     float flood_risk_pct;
     risk_level_t overall_ai_risk;
+    int ai_valid;
     
     // UI State
     int active_scenario;
@@ -581,6 +582,7 @@ static void UpdateTelemetryStep(void) {
     g_state.pollution_risk_pct = nn_out.pollution_score * 100.0f;
     g_state.flood_risk_pct = nn_out.flood_score * 100.0f;
     g_state.overall_ai_risk = nn_risk.overall_risk;
+    g_state.ai_valid = nn_out.valid ? 1 : 0;
     
     /* 5. Oscilloscope Waveform Animation */
     // If not streaming raw optical samples from hardware, synthesize the realistic pulse wave:
@@ -1229,10 +1231,11 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     SelectObject(hdcMem, g_font_small);
     char szRisk1[64];
     /* A zero is only meaningful when the INT8 model actually ran. If it
-     * declined (no published RMSSD, no environment) it reports RISK_UNKNOWN and
-     * leaves the scores at 0, so "0.0% (NORMAL)" would be an all-clear for a
-     * hazard nobody assessed. Show the absence instead. */
-    int ai_declined = (g_state.overall_ai_risk == RISK_UNKNOWN);
+     * declined (no published RMSSD, no environment) nn_out.valid is false and
+     * the scores stay 0, so "0.0% (NORMAL)" would be an all-clear for a
+     * hazard nobody assessed. Gating on !ai_valid (not overall_ai_risk ==
+     * RISK_UNKNOWN) keeps scored Heat & Flood visible when only PM2.5 is absent. */
+    int ai_declined = !g_state.ai_valid;
     int heat_unassessed = (!ai_declined && g_state.heat_risk_pct < 0.0f);
     COLORREF cR1 = (ai_declined || heat_unassessed) ? COL_TEXT_MUTED : (g_state.heat_risk_pct > 70.0f) ? COL_RED : (g_state.heat_risk_pct > 35.0f) ? COL_AMBER : COL_GREEN_BRT;
     SetTextColor(hdcMem, (ai_declined || heat_unassessed) ? COL_TEXT_MUTED : COL_TEXT_MAIN);

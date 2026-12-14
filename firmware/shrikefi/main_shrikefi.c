@@ -2451,7 +2451,7 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
                    (unsigned)clin_assess.news2_spo2_pts,
                    (unsigned)clin_assess.news2_rr_pts,
                    (unsigned)clin_assess.news2_temp_pts,
-                   (unsigned)(nn_risk.overall_risk != RISK_UNKNOWN),
+                   (unsigned)nn_out.valid,
                    nn_src_pub ? nn_src_pub : "NONE",
                    (double)((isfinite(nn_us_pub) && nn_us_pub > 0.0f) ? nn_us_pub : 0.0f),
                    (unsigned)(s_fpga_npu_ready && s_fpga_wdt_ok));
@@ -2651,7 +2651,7 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
             st.nn_heat       = nn_out.heat_score;
             st.nn_pollution  = nn_out.pollution_score;
             st.nn_flood      = nn_out.flood_score;
-            st.ai_valid      = (nn_risk.overall_risk != RISK_UNKNOWN);
+            st.ai_valid      = nn_out.valid;
             st.nn_source     = nn_src_pub;
             st.nn_latency_us = nn_us_pub;
             st.fpga_wdt_ok   = s_fpga_npu_ready && s_fpga_wdt_ok;

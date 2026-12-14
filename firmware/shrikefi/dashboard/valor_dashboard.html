@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-PvCBllaK/ubJlQzVj3NTjh/LR/gBD2Z2JbOQxu5zQnk='; style-src 'unsafe-inline'; connect-src 'self' http://192.168.4.1 ws: http://localhost:*; form-action 'self'; base-uri 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-FHm8yZCz9F/X13oP7ktKMCwPTUz3ueX0Pg4eUuh6leQ='; style-src 'unsafe-inline'; connect-src 'self' http://192.168.4.1 ws: http://localhost:*; form-action 'self'; base-uri 'none'; object-src 'none'">
 <title>VALOR — Edge Health &amp; Disaster Triage</title>
 <!--
   VALOR dashboard — single self-contained file.
@@ -2079,9 +2079,6 @@ function render() {
     if (mode === 'sim') {
       mlChip.textContent = 'SIMULATION \u00b7 ILLUSTRATIVE';
       mlChip.style.color = C.amber;
-    } else if (V.aiValid === 0 || V.nnSrc === 'NONE') {
-      mlChip.textContent = 'AI IDLE \u00b7 WAITING FOR HRV';
-      mlChip.style.color = 'var(--text-faint)';
     } else if (V.nnSrc === 'FPGA') {
       const usTxt = (typeof V.nnUs === 'number' && isFinite(V.nnUs)) ? V.nnUs.toFixed(1) : '--';
       mlChip.textContent = 'FPGA NPU \u00b7 ' + usTxt + ' \u00b5s' + (V.wdtOk === false ? ' \u00b7 WDT FAULT' : '');
@@ -2090,6 +2087,9 @@ function render() {
       const usTxt = (typeof V.nnUs === 'number' && isFinite(V.nnUs)) ? V.nnUs.toFixed(1) : '--';
       mlChip.textContent = 'MCU INT8 FALLBACK \u00b7 ' + usTxt + ' \u00b5s';
       mlChip.style.color = C.amber;
+    } else if (V.aiValid === 0 || V.nnSrc === 'NONE') {
+      mlChip.textContent = 'AI IDLE \u00b7 WAITING FOR HRV';
+      mlChip.style.color = 'var(--text-faint)';
     } else if (V.aiValid === 1) {
       mlChip.textContent = 'ON-DEVICE INT8';
       mlChip.style.color = 'var(--text-dim)';
