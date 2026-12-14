@@ -352,6 +352,10 @@ jobs:
           set -o pipefail
           cd firmware/core
           python3 train_nn_risk_model.py --min-accuracy 88.0 2>&1 | tee /tmp/nn.log
+      - name: Verify INT8 header API & training unit tests
+        run: |
+          git diff --exit-code -- firmware/core/nn_risk_model_int8.h
+          python3 -m unittest discover -s tools -p "test_train_nn_risk_model.py" -v
       - name: Assert reported architecture and parameter count
         # The C side of this contract (sizeof(nn_model_int8_t) == 619 and the
         # 6/24/16/3 layer sizes) is enforced by _Static_assert in

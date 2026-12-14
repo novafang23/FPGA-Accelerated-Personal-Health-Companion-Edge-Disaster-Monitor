@@ -768,6 +768,21 @@ void nn_predict_int8(
     nn_output_t *out
 );
 
+/* Quantize 6 clinical/environmental features to uint8 [0..255] for ForgeFPGA NPU.
+ * Returns false if out_q is NULL or any feature is non-finite. */
+bool nn_quantize_inputs_u8(
+    float hr, float rmssd, float spo2,
+    float temp, float hum, float pm25,
+    uint8_t out_q[NN_INPUT_SIZE]
+);
+
+/* Dequantize 3 post-sigmoid uint8 codes returned by ForgeFPGA NPU into nn_output_t. */
+void nn_dequantize_outputs_u8(
+    const uint8_t out_q[NN_OUTPUT_SIZE],
+    const nn_quant_params_t *qparams,
+    nn_output_t *out
+);
+
 #ifdef __cplusplus
 }}
 #endif
@@ -797,6 +812,8 @@ SCENARIOS = [
      140, 8, 97, 47, 60, 20),
     ("Severe smog (HR=100, RMSSD=30, SpO2=86, Temp=25, Hum=50, PM2.5=400)",
      100, 30, 86, 25, 50, 400),
+    ("Flash flood / cold shock (HR=45, RMSSD=6, SpO2=93, Temp=-2, Hum=95, PM2.5=20)",
+     45, 6, 93, -2, 95, 20),
 ]
 
 
