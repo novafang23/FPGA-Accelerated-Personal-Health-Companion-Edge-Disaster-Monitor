@@ -842,7 +842,7 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
         snprintf(badgeBuf, sizeof(badgeBuf), "[MODE: LIVE HARDWARE ON %s]  [SENSORS: ACTIVE]  [TinyML: INT8]", g_state.com_port_str);
     } else {
         SetTextColor(hdcMem, COL_AMBER);
-        snprintf(badgeBuf, sizeof(badgeBuf), "[MODE: SIMULATION DEMO]  [FPGA: Renesas Forge]  [TinyML: INT8 91.0%%]");
+        snprintf(badgeBuf, sizeof(badgeBuf), "[MODE: SIMULATION DEMO]  [FPGA: Renesas Forge]  [TinyML: INT8 6->24->16->3]");
     }
     {
         SIZE szB;
@@ -1237,22 +1237,33 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
      * RISK_UNKNOWN) keeps scored Heat & Flood visible when only PM2.5 is absent. */
     int ai_declined = !g_state.ai_valid;
     int heat_unassessed = (!ai_declined && g_state.heat_risk_pct < 0.0f);
-    COLORREF cR1 = (ai_declined || heat_unassessed) ? COL_TEXT_MUTED : (g_state.heat_risk_pct > 70.0f) ? COL_RED : (g_state.heat_risk_pct > 35.0f) ? COL_AMBER : COL_GREEN_BRT;
+    COLORREF cR1 = (ai_declined || heat_unassessed) ? COL_TEXT_MUTED :
+                   (g_state.heat_risk_pct >= 70.0f) ? COL_RED :
+                   (g_state.heat_risk_pct >= 50.0f) ? COL_AMBER :
+                   (g_state.heat_risk_pct >= 25.0f) ? COL_AMBER : COL_GREEN_BRT;
+    const char *lblR1 = (g_state.heat_risk_pct >= 70.0f) ? "CRITICAL" :
+                        (g_state.heat_risk_pct >= 50.0f) ? "HIGH" :
+                        (g_state.heat_risk_pct >= 25.0f) ? "MODERATE" : "NORMAL";
     SetTextColor(hdcMem, (ai_declined || heat_unassessed) ? COL_TEXT_MUTED : COL_TEXT_MAIN);
     if (ai_declined) {
         snprintf(szRisk1, sizeof(szRisk1), "HEAT STROKE RISK: -- (AI declined: no HRV)");
     } else if (heat_unassessed) {
         snprintf(szRisk1, sizeof(szRisk1), "HEAT STROKE RISK: -- (not assessed)");
     } else {
-        snprintf(szRisk1, sizeof(szRisk1), "HEAT STROKE RISK: %.1f%% (%s)", g_state.heat_risk_pct,
-                 (g_state.heat_risk_pct > 70.0f) ? "CRITICAL" : (g_state.heat_risk_pct > 35.0f) ? "ELEVATED" : "NORMAL");
+        snprintf(szRisk1, sizeof(szRisk1), "HEAT STROKE RISK: %.1f%% (%s)", g_state.heat_risk_pct, lblR1);
     }
     TextOutA(hdcMem, ax1_x, ax1_y, szRisk1, strlen(szRisk1));
     DrawProgressBar(hdcMem, ax1_x, ax1_y + 20, meter_w, meter_h, (ai_declined || heat_unassessed) ? 0.0f : g_state.heat_risk_pct, cR1);
     
     int ax2_x = 452, ax2_y = r4_y + 36;
     int poll_unassessed = (!ai_declined && g_state.pollution_risk_pct < 0.0f);
-    COLORREF cR2 = (ai_declined || poll_unassessed) ? COL_TEXT_MUTED : (g_state.pollution_risk_pct > 70.0f) ? COL_RED : (g_state.pollution_risk_pct > 35.0f) ? COL_AMBER : COL_GREEN_BRT;
+    COLORREF cR2 = (ai_declined || poll_unassessed) ? COL_TEXT_MUTED :
+                   (g_state.pollution_risk_pct >= 70.0f) ? COL_RED :
+                   (g_state.pollution_risk_pct >= 50.0f) ? COL_AMBER :
+                   (g_state.pollution_risk_pct >= 25.0f) ? COL_AMBER : COL_GREEN_BRT;
+    const char *lblR2 = (g_state.pollution_risk_pct >= 70.0f) ? "CRITICAL" :
+                        (g_state.pollution_risk_pct >= 50.0f) ? "HIGH" :
+                        (g_state.pollution_risk_pct >= 25.0f) ? "MODERATE" : "NORMAL";
     char szRisk2[64];
     SetTextColor(hdcMem, (ai_declined || poll_unassessed) ? COL_TEXT_MUTED : COL_TEXT_MAIN);
     if (ai_declined) {
@@ -1260,15 +1271,20 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     } else if (poll_unassessed) {
         snprintf(szRisk2, sizeof(szRisk2), "POLLUTION / SMOG RISK: -- (no PM2.5 sensor)");
     } else {
-        snprintf(szRisk2, sizeof(szRisk2), "POLLUTION / SMOG RISK: %.1f%% (%s)", g_state.pollution_risk_pct,
-                 (g_state.pollution_risk_pct > 70.0f) ? "CRITICAL" : (g_state.pollution_risk_pct > 35.0f) ? "ELEVATED" : "NORMAL");
+        snprintf(szRisk2, sizeof(szRisk2), "POLLUTION / SMOG RISK: %.1f%% (%s)", g_state.pollution_risk_pct, lblR2);
     }
     TextOutA(hdcMem, ax2_x, ax2_y, szRisk2, strlen(szRisk2));
     DrawProgressBar(hdcMem, ax2_x, ax2_y + 20, meter_w, meter_h, (ai_declined || poll_unassessed) ? 0.0f : g_state.pollution_risk_pct, cR2);
     
     int ax3_x = 868, ax3_y = r4_y + 36;
     int flood_unassessed = (!ai_declined && g_state.flood_risk_pct < 0.0f);
-    COLORREF cR3 = (ai_declined || flood_unassessed) ? COL_TEXT_MUTED : (g_state.flood_risk_pct > 70.0f) ? COL_RED : (g_state.flood_risk_pct > 35.0f) ? COL_AMBER : COL_GREEN_BRT;
+    COLORREF cR3 = (ai_declined || flood_unassessed) ? COL_TEXT_MUTED :
+                   (g_state.flood_risk_pct >= 70.0f) ? COL_RED :
+                   (g_state.flood_risk_pct >= 50.0f) ? COL_AMBER :
+                   (g_state.flood_risk_pct >= 25.0f) ? COL_AMBER : COL_GREEN_BRT;
+    const char *lblR3 = (g_state.flood_risk_pct >= 70.0f) ? "CRITICAL" :
+                        (g_state.flood_risk_pct >= 50.0f) ? "HIGH" :
+                        (g_state.flood_risk_pct >= 25.0f) ? "MODERATE" : "NORMAL";
     char szRisk3[64];
     SetTextColor(hdcMem, (ai_declined || flood_unassessed) ? COL_TEXT_MUTED : COL_TEXT_MAIN);
     if (ai_declined) {
@@ -1276,15 +1292,14 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     } else if (flood_unassessed) {
         snprintf(szRisk3, sizeof(szRisk3), "FLOOD / COLD SHOCK: -- (not assessed)");
     } else {
-        snprintf(szRisk3, sizeof(szRisk3), "FLOOD / COLD SHOCK: %.1f%% (%s)", g_state.flood_risk_pct,
-                 (g_state.flood_risk_pct > 70.0f) ? "CRITICAL" : (g_state.flood_risk_pct > 35.0f) ? "ELEVATED" : "NORMAL");
+        snprintf(szRisk3, sizeof(szRisk3), "FLOOD / COLD SHOCK: %.1f%% (%s)", g_state.flood_risk_pct, lblR3);
     }
     TextOutA(hdcMem, ax3_x, ax3_y, szRisk3, strlen(szRisk3));
     DrawProgressBar(hdcMem, ax3_x, ax3_y + 20, meter_w, meter_h, (ai_declined || flood_unassessed) ? 0.0f : g_state.flood_risk_pct, cR3);
     
     SelectObject(hdcMem, g_font_small);
     SetTextColor(hdcMem, COL_TEXT_MUTED);
-    TEXTOUT(hdcMem, 36, r4_y + 78, "MIMIC-III triage 94.11% (16,387 recs) | Teacher agreement 88.39% INT8 | INT8 weights 619 B | Dequantized-float core");
+    TEXTOUT(hdcMem, 36, r4_y + 78, "MIMIC-III triage 94.11% (16,387 recs) | Teacher agreement 91.79% INT8 QAT | INT8 weights 619 B | FPGA/MCU parity 99.09%");
     
     /* ROW 5: bottom status band.
      *

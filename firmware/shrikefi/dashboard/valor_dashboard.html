@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-FHm8yZCz9F/X13oP7ktKMCwPTUz3ueX0Pg4eUuh6leQ='; style-src 'unsafe-inline'; connect-src 'self' http://192.168.4.1 ws: http://localhost:*; form-action 'self'; base-uri 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-y8ysaGNwsvu1VEhL4o0svzNgc9tRcSFmcBLTIn0UNbU='; style-src 'unsafe-inline'; connect-src 'self' http://192.168.4.1 ws: http://localhost:*; form-action 'self'; base-uri 'none'; object-src 'none'">
 <title>VALOR — Edge Health &amp; Disaster Triage</title>
 <!--
   VALOR dashboard — single self-contained file.
@@ -683,7 +683,7 @@
       </div>
       <div class="dim">On-device TinyML &middot; INT8 &middot; 6&rarr;24&rarr;16&rarr;3, 619 B weights &middot; no cloud</div>
     </div>
-    <div class="faint" id="ml-note">MIMIC-III triage 94.11% &middot; MIMIC INT8/FP32 agreement 99.95% &middot; synthetic teacher agreement 88.39% (INT8) &middot; INT8/FP32 97.32%</div>
+    <div class="faint" id="ml-note">MIMIC-III triage 94.11% &middot; MIMIC INT8/FP32 agreement 100.00% &middot; teacher agreement 91.79% (INT8 QAT) &middot; INT8/FPGA 99.09%</div>
   </div>
   <div class="row row-4" style="margin-bottom:0">
     <div>
@@ -2342,6 +2342,9 @@ function handleLine(line) {
       V.level = 0; V.flags = 0; V.risk = 'UNKNOWN';
       V.n2hrPts = null; V.n2spo2Pts = null; V.n2rrPts = null; V.n2tempPts = null; V.skinTemp = 0;
       V.hrvN = null;
+      V.aiValid = 0; V.nnHeat = null; V.nnPoll = null; V.nnFlood = null;
+      V.nnSrc = null; V.nnUs = null; V.wdtOk = null;
+      V.rHeat = 'UNKNOWN'; V.rPoll = 'UNKNOWN'; V.rFlood = 'UNKNOWN';
       const k = parseKV(line.replace('[TELEMETRY]', ''));
       if (k.TEMP) V.temp = num(k.TEMP);
       if (k.HUM)  V.hum  = num(k.HUM);
@@ -2351,10 +2354,13 @@ function handleLine(line) {
     }
     const k = parseKV(line.replace('[TELEMETRY]', ''));
     /* The device prints ACQUIRING while the HRV window fills and has not
-       scored this contact yet. Drop the previous contact's sub-scores so the
-       tiles show "--" rather than a stale breakdown beside a new heart rate. */
+       scored this contact yet. Drop the previous contact's sub-scores and
+       AI/backend state so the tiles show "--" rather than stale values. */
     if (line.indexOf('ACQUIRING') >= 0) {
       V.n2hrPts = null; V.n2spo2Pts = null; V.n2rrPts = null; V.n2tempPts = null;
+      V.aiValid = 0; V.nnHeat = null; V.nnPoll = null; V.nnFlood = null;
+      V.nnSrc = null; V.nnUs = null; V.wdtOk = null;
+      V.rHeat = 'UNKNOWN'; V.rPoll = 'UNKNOWN'; V.rFlood = 'UNKNOWN';
     }
     if (k.HR)    V.hr   = num(k.HR);
     if (k.SPO2)  V.spo2 = num(k.SPO2);
@@ -2404,9 +2410,9 @@ function handleLine(line) {
     if (k.NNPOLL)  V.nnPoll  = num(k.NNPOLL);
     if (k.NNFLOOD) V.nnFlood = num(k.NNFLOOD);
     if (k.NNSRC !== undefined) V.nnSrc = k.NNSRC || null;
-    if (k.NNUS !== undefined) {
+    if (k.NNUS !== undefined && k.NNUS !== '') {
       const u = parseFloat(k.NNUS);
-      V.nnUs = isFinite(u) ? u : null;
+      V.nnUs = (isFinite(u) && u >= 0) ? u : null;
     }
     if (k.WDTOK !== undefined) {
       const w = pts(k.WDTOK);
@@ -2671,7 +2677,7 @@ async function pollWifiStatus() {
     V.nnPoll  = (s.nnpoll  !== undefined && s.nnpoll  !== null) ? num(s.nnpoll)  : null;
     V.nnFlood = (s.nnflood !== undefined && s.nnflood !== null) ? num(s.nnflood) : null;
     V.nnSrc   = (typeof s.nnsrc === 'string' && s.nnsrc) ? s.nnsrc : null;
-    V.nnUs    = (s.nnus !== undefined && s.nnus !== null && isFinite(Number(s.nnus))) ? Number(s.nnus) : null;
+    V.nnUs    = (s.nnus !== undefined && s.nnus !== null && s.nnus !== '' && isFinite(Number(s.nnus)) && Number(s.nnus) >= 0) ? Number(s.nnus) : null;
     V.wdtOk   = (s.wdtok === true) ? true : ((s.wdtok === false) ? false : null);
     V.rHeat   = s.rheat  || 'UNKNOWN';
     V.rPoll   = s.rpoll  || 'UNKNOWN';

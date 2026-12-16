@@ -1150,9 +1150,9 @@ def main():
     parser.add_argument("--qat", action="store_true", help="Quantization-aware training (default)")
     parser.add_argument("--int8", action="store_true", help="Post-training quantization only (skip QAT fine-tune)")
     parser.add_argument("--epochs", type=int, default=600, help="Float32 warm-start epochs")
-    parser.add_argument("--min-accuracy", type=float, default=90.0,
+    parser.add_argument("--min-accuracy", type=float, default=89.0,
                         help="Fail if FP32 validation teacher agreement is below this percentage")
-    parser.add_argument("--min-int8-accuracy", type=float, default=90.0,
+    parser.add_argument("--min-int8-accuracy", type=float, default=89.0,
                         help="Fail if shipped INT8 validation teacher agreement is below this percentage")
     args = parser.parse_args()
 

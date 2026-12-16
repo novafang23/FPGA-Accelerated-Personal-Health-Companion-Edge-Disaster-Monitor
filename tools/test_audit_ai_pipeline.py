@@ -64,8 +64,8 @@ class TestAuditAiPipeline(unittest.TestCase):
         self.assertEqual(len(bram0), 512)
         self.assertEqual(len(bram1), 512)
 
-        # Golden vector from hardware/common/tb_nn_int8_accelerator.v: heat_stroke
-        # in_q = (183, 23, 204, 220, 217, 15) -> out_q = (221, 25, 106)
+        # Golden vector from hardware/common/tb_nn_int8_accelerator.v: heat_stroke (v2.1 QAT)
+        # in_q = (183, 23, 204, 220, 217, 15) -> out_q = (239, 43, 1)
         x_norm = [q / 255.0 for q in (183, 23, 204, 220, 217, 15)]
         out_fp32 = aap.forward_fp32(fp32, x_norm)
         out_int8 = aap.forward_mcu_int8(int8_model, x_norm)
@@ -77,9 +77,9 @@ class TestAuditAiPipeline(unittest.TestCase):
                 self.assertGreaterEqual(v, 0.0)
                 self.assertLessEqual(v, 1.0)
 
-        self.assertAlmostEqual(out_fpga[0], 221 * scales["act3_scale"], places=7)
-        self.assertAlmostEqual(out_fpga[1], 25 * scales["act3_scale"], places=7)
-        self.assertAlmostEqual(out_fpga[2], 106 * scales["act3_scale"], places=7)
+        self.assertAlmostEqual(out_fpga[0], 239 * scales["act3_scale"], places=7)
+        self.assertAlmostEqual(out_fpga[1], 43 * scales["act3_scale"], places=7)
+        self.assertAlmostEqual(out_fpga[2], 1 * scales["act3_scale"], places=7)
 
     def test_three_way_forward_shapes_and_parity(self) -> None:
         metrics = aap.run_full_audit()
@@ -107,9 +107,12 @@ class TestAuditAiPipeline(unittest.TestCase):
         self.assertIn("spo2_missing_max_heat_delta", metrics["perturbation"])
         self.assertIn("spo2_missing_max_flood_delta", metrics["perturbation"])
 
-        # Warm-environment flood teacher false-positive rate must be quantified
+        # v2.1 warm-environment flood guard must eliminate warm false positives (< 1.0%)
         self.assertIn("warm_heatwave_flood_fp_rate_pct", metrics["teacher_drift"])
-        self.assertGreater(metrics["teacher_drift"]["warm_heatwave_flood_fp_rate_pct"], 0.0)
+        self.assertLess(metrics["teacher_drift"]["warm_heatwave_flood_fp_rate_pct"], 1.0)
+        self.assertGreaterEqual(metrics["teacher_drift"]["heat_teacher_vs_c_rule_agree_pct"], 99.9)
+        self.assertGreaterEqual(metrics["teacher_drift"]["pollution_teacher_vs_c_rule_agree_pct"], 99.9)
+        self.assertGreaterEqual(metrics["mimic_heatwave"]["fp32_vs_int8"]["joint_tier_agree_pct"], 95.0)
 
         # Teacher vs C rule-engine drift section must cover all 4 archetypes
         self.assertGreaterEqual(len(metrics["archetypes"]), 4)
@@ -139,14 +142,17 @@ class TestAuditAiPipeline(unittest.TestCase):
         for v in mid:
             self.assertAlmostEqual(v, 0.5, places=7)
 
-    def test_teacher_functions_guards_and_unguarded_warm_flood(self) -> None:
+    def test_teacher_functions_guards_and_v21_alignment(self) -> None:
+        # Heat teacher: <27 guard and exact NWS Rothfusz HI (50 C, 65% RH -> clamped 58 C -> +40 +30 +30 = 1.00)
         self.assertEqual(aap.ctsi_teacher(150.0, 5.0, 26.5, 80.0), 0.0)
-        self.assertAlmostEqual(aap.ctsi_teacher(140.0, 8.0, 50.0, 65.0), 0.90, places=6)
+        self.assertAlmostEqual(aap.ctsi_teacher(140.0, 8.0, 50.0, 65.0), 1.00, places=6)
+        # Pollution teacher: <=35 guard and 2024 EPA AQI floor (PM2.5=250 -> AQI >= 301 -> floor 0.75 CRITICAL)
         self.assertEqual(aap.prsi_teacher(140.0, 85.0, 35.0, 8.0), 0.0)
-        self.assertAlmostEqual(aap.prsi_teacher(72.0, 98.0, 250.0, 45.0), 0.30, places=6)
-        # Flood teacher has no warm-temperature guard: heatstroke vitals at 47 C score 0.50 (HIGH)
-        self.assertAlmostEqual(aap.flood_teacher(155.0, 47.0, 6.0), 0.50, places=6)
-        self.assertAlmostEqual(aap.flood_teacher(45.0, -2.0, 6.0), 0.90, places=6)
+        self.assertAlmostEqual(aap.prsi_teacher(72.0, 98.0, 250.0, 45.0), 0.75, places=6)
+        # Flood teacher: warm guard (>=20 C -> 0.0) + wet-cold humidity weighting
+        self.assertEqual(aap.flood_teacher(155.0, 47.0, 6.0, 80.0), 0.0)
+        self.assertAlmostEqual(aap.flood_teacher(45.0, -2.0, 6.0, 90.0), 0.95, places=6)
+        self.assertAlmostEqual(aap.flood_teacher(42.0, 4.0, 6.0, 95.0), 0.91, places=6)
 
     def test_c_rule_engine_mirrors(self) -> None:
         # NWS Rothfusz heat index: <27 passthrough, dry adjustment (<13% RH), humid adjustment, 58 C clamp
@@ -168,20 +174,24 @@ class TestAuditAiPipeline(unittest.TestCase):
         self.assertEqual(aap.epa_pm25_aqi(225.4), 300)
         self.assertEqual(aap.epa_pm25_aqi(400.0), 500)
 
-        # Heat tier: <27 guard vs Rothfusz heatwave & linear-proxy divergence
+        # Heat tier: <27 guard and exact Rothfusz alignment between C and teacher
         self.assertEqual(aap.c_rule_heat_tier(150.0, 5.0, 26.5, 80.0), 0)
         self.assertEqual(aap.c_rule_heat_tier(140.0, 8.0, 50.0, 65.0), 3)
         self.assertEqual(aap.c_rule_heat_tier(100.0, 30.0, 36.0, 45.0), 1)
         self.assertEqual(aap.c_rule_heat_tier(100.0, 30.0, 42.0, 40.0), 2)
-        self.assertAlmostEqual(aap.ctsi_teacher(100.0, 30.0, 42.0, 40.0), 0.40, places=6)
+        self.assertAlmostEqual(aap.ctsi_teacher(100.0, 30.0, 42.0, 40.0), 0.50, places=6)
+        self.assertEqual(aap.c_rule_heat_tier(72.0, 40.0, float("nan"), 50.0), -1)
 
-        # Pollution tier: negative UNKNOWN, <=35 clean guard, EPA AQI floor escalation
+        # Pollution tier: negative/NaN UNKNOWN, <=35 clean guard, EPA AQI floor escalation
         self.assertEqual(aap.c_rule_pollution_tier(120.0, 85.0, -1.0, 10.0), -1)
+        self.assertEqual(aap.c_rule_pollution_tier(120.0, 85.0, float("nan"), 10.0), -1)
         self.assertEqual(aap.c_rule_pollution_tier(140.0, 85.0, 35.0, 8.0), 0)
         self.assertEqual(aap.c_rule_pollution_tier(72.0, 98.0, 250.0, 45.0), 3)
 
-        # Flood tier: skin-temp CRITICAL vs ambient proxy HIGH cap vs out-of-range UNKNOWN
+        # Flood tier: skin-temp CRITICAL, warm guards (>=34 skin / >=20 ambient), ambient HIGH cap, out-of-range UNKNOWN
         self.assertEqual(aap.c_rule_flood_tier(45.0, 25.0, 50.0, 6.0, skin_temp=24.5), 3)
+        self.assertEqual(aap.c_rule_flood_tier(155.0, 50.0, 65.0, 6.0, skin_temp=39.0), 0)
+        self.assertEqual(aap.c_rule_flood_tier(155.0, 48.0, 80.0, 6.0, skin_temp=0.0), 0)
         self.assertEqual(aap.c_rule_flood_tier(45.0, -2.0, 90.0, 6.0, skin_temp=0.0), 2)
         self.assertEqual(aap.c_rule_flood_tier(72.0, -25.0, 50.0, 45.0, skin_temp=0.0), -1)
 
@@ -198,6 +208,13 @@ class TestAuditAiPipeline(unittest.TestCase):
                     "n": 16387,
                     "fp32_vs_int8": {"joint_tier_agree_pct": 99.9},
                     "int8_vs_fpga": {"tier_agree_pct": 99.9},
+                },
+                "mimic_heatwave": {
+                    "n": 16387,
+                    "fp32_vs_int8": {"joint_tier_agree_pct": 98.0},
+                },
+                "teacher_drift": {
+                    "warm_heatwave_flood_fp_rate_pct": 0.0,
                 },
             }
 

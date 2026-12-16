@@ -357,6 +357,17 @@ static void test_flood_risk() {
     disaster_assess(&hrv, 98.0f, 45.0f, &env, &result);
     assert(result.flood_risk == RISK_CRITICAL);
 
+    /* Guard: febrile heatstroke skin (39 C) must NOT score as hypothermia even
+     * with extreme tachycardia and collapsed HRV. */
+    init_hrv_ready(&hrv, 155.0f);
+    hrv.rmssd = 6.0f;
+    env.ambient_temp_c = 50.0f;
+    env.humidity_pct = 65.0f;
+    env.skin_temp_c = 39.0f;
+    disaster_assess(&hrv, 95.0f, 155.0f, &env, &result);
+    assert(result.flood_risk == RISK_NORMAL);
+    assert(result.heat_risk == RISK_CRITICAL);
+
     printf("test_flood_risk: PASS\n");
 }
 
@@ -474,16 +485,16 @@ static void test_flood_ambient_proxy() {
     assert(result.flood_risk == RISK_HIGH);
     assert(result.flood_risk != RISK_CRITICAL);
 
-    /* A hot humid day must NOT score as cold stress (the humidity term is gated
-     * on the cold temperature band), and a real heat hazard still outranks it. */
+    /* A hot humid day must NOT score as cold stress even under severe
+     * heatstroke tachycardia + HRV collapse, and the real heat hazard outranks it. */
     env.ambient_temp_c = 48.0f;
     env.humidity_pct   = 80.0f;
-    init_hrv_ready(&hrv, 135.0f);
-    hrv.rmssd = 25.0f;
-    disaster_assess(&hrv, 98.0f, 135.0f, &env, &result);
+    init_hrv_ready(&hrv, 155.0f);
+    hrv.rmssd = 6.0f;
+    disaster_assess(&hrv, 98.0f, 155.0f, &env, &result);
     assert(result.flood_risk == RISK_NORMAL);
-    assert(result.heat_risk >= RISK_HIGH);
-    assert(result.overall_risk >= RISK_HIGH);
+    assert(result.heat_risk == RISK_CRITICAL);
+    assert(result.overall_risk == RISK_CRITICAL);
 
     /* Genuinely unusable ambient (outside the plausible band) still reports the
      * blind spot rather than inventing a reading. */

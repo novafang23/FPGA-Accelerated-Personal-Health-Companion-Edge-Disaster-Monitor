@@ -445,6 +445,14 @@ static risk_level_t assess_skin_hypothermia(float bpm, float skin_temp_c, float 
                                             const char **advisory) {
     float score = 0.0f;
 
+    /* Guard: hypothermia is impossible with normal or febrile skin (>= 34 C).
+     * Without this guard, heatstroke tachycardia + HRV collapse at 39 C skin
+     * falsely triggers MODERATE/HIGH hypothermia warnings. */
+    if (skin_temp_c >= FLOOD_SKIN_TEMP_MOD) {
+        *advisory = "Exposure status normal";
+        return RISK_NORMAL;
+    }
+
     /* Hypothermia indicators (0-40 points) */
     if (skin_temp_c < FLOOD_SKIN_TEMP_CRIT)
         score += 40.0f;
@@ -499,6 +507,14 @@ static risk_level_t assess_cold_stress_proxy(float bpm, const env_sensors_t *env
     float score = 0.0f;
     float t  = env->ambient_temp_c;
     float rh = env->humidity_pct;
+
+    /* Guard: ambient cold-stress exposure is impossible at >= 20 C. Without
+     * this guard, heatstroke tachycardia (>130/150 bpm) and HRV collapse
+     * (<8/15 ms) at 48 C trigger MODERATE/HIGH cold-stress warnings. */
+    if (t >= COLD_AMBIENT_COOL_C) {
+        *advisory = "Cold-stress exposure low for current ambient conditions (air temperature estimate)";
+        return RISK_NORMAL;
+    }
 
     /* Air temperature (0-32 points) */
     if (t < COLD_AMBIENT_SEVERE_C)
@@ -1321,11 +1337,15 @@ void disaster_fuse_rule_and_nn(const risk_assessment_t *rule,
         fused = *rule;
     } else {
         memset(&fused, 0, sizeof(fused));
-        fused.heat_risk      = RISK_UNKNOWN;
-        fused.pollution_risk = RISK_UNKNOWN;
-        fused.flood_risk     = RISK_UNKNOWN;
-        fused.cyclone_risk   = RISK_UNKNOWN;
-        fused.overall_risk   = RISK_UNKNOWN;
+        fused.heat_risk          = RISK_UNKNOWN;
+        fused.pollution_risk     = RISK_UNKNOWN;
+        fused.flood_risk         = RISK_UNKNOWN;
+        fused.cyclone_risk       = RISK_UNKNOWN;
+        fused.overall_risk       = RISK_UNKNOWN;
+        fused.heat_advisory      = NULL;
+        fused.pollution_advisory = NULL;
+        fused.flood_advisory     = NULL;
+        fused.cyclone_advisory   = NULL;
     }
 
     if (!nn_valid || nn == NULL || nn->overall_risk == RISK_UNKNOWN) {
@@ -1342,7 +1362,7 @@ void disaster_fuse_rule_and_nn(const risk_assessment_t *rule,
     fuse_axis(&fused.flood_risk, &fused.flood_advisory,
               nn->flood_risk, nn->flood_advisory);
 
-    if (nn->overall_risk != RISK_UNKNOWN && nn->overall_risk > fused.overall_risk) {
+    if (nn->overall_risk > fused.overall_risk) {
         fused.overall_risk = nn->overall_risk;
         if (nn->overall_advisory[0] != '\0') {
             snprintf(fused.overall_advisory, sizeof(fused.overall_advisory), "%s",

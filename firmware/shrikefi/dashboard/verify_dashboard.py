@@ -139,6 +139,25 @@ window.onerror = function (m) { window.__err = String(m); };
          must still surface the active FPGA NPU telemetry before AI IDLE. */
       V.contact = true; V.hr = 72; V.spo2 = 98; V.hrv = 45; V.sqi = 90;
       handleLine('[TRIAGE] NEWS2=0,LEVEL=0,FLAGS=0x00,RISK=UNKNOWN,NNHEAT=0.050,NNPOLL=-1.000,NNFLOOD=0.050,RHEAT=NORMAL,RPOLL=UNKNOWN,RFLOOD=NORMAL,PSI=0.00,AHA=0.00,CYCLONE=UNKNOWN,PTREND=0.00,HRPTS=0,SPO2PTS=0,RRPTS=0,TEMPPTS=0,AIVALID=0,NNSRC=FPGA,NNUS=129.2,WDTOK=1');
+    } else if (new URLSearchParams(location.search).get('case') === 'ai_wdt_fault') {
+      /* Hardware watchdog fault (WDTOK=0) must surface crimson WDT FAULT badge. */
+      V.contact = true; V.hr = 72; V.spo2 = 98; V.hrv = 45; V.sqi = 90;
+      handleLine('[TRIAGE] NEWS2=0,LEVEL=0,FLAGS=0x00,RISK=NORMAL,NNHEAT=0.050,NNPOLL=0.050,NNFLOOD=0.050,RHEAT=NORMAL,RPOLL=NORMAL,RFLOOD=NORMAL,PSI=0.00,AHA=0.00,CYCLONE=UNKNOWN,PTREND=0.00,HRPTS=0,SPO2PTS=0,RRPTS=0,TEMPPTS=0,AIVALID=1,NNSRC=FPGA,NNUS=129.2,WDTOK=0');
+    } else if (new URLSearchParams(location.search).get('case') === 'ai_nofinger_clears_nn') {
+      /* Removing finger after a scored triage cycle must wipe stale NN scores and FPGA badge. */
+      V.contact = true; V.hr = 120; V.spo2 = 96; V.hrv = 18; V.sqi = 90;
+      handleLine('[TRIAGE] NEWS2=4,LEVEL=2,FLAGS=0x00,RISK=HIGH,NNHEAT=0.550,NNPOLL=0.120,NNFLOOD=0.050,RHEAT=HIGH,RPOLL=NORMAL,RFLOOD=NORMAL,PSI=5.00,AHA=0.40,CYCLONE=UNKNOWN,PTREND=0.00,HRPTS=2,SPO2PTS=0,RRPTS=0,TEMPPTS=0,AIVALID=1,NNSRC=FPGA,NNUS=129.2,WDTOK=1');
+      handleLine('[TELEMETRY] NO_FINGER,TEMP=25.0,HUM=50.0,PM25=12.0');
+    } else if (new URLSearchParams(location.search).get('case') === 'ai_neg_heat_flood') {
+      /* Negative sentinel on heat/flood axes renders as unassessed while valid pollution renders. */
+      V.contact = true; V.hr = 72; V.spo2 = 98; V.hrv = 45; V.sqi = 90;
+      handleLine('[TRIAGE] NEWS2=0,LEVEL=0,FLAGS=0x00,RISK=UNKNOWN,NNHEAT=-1.000,NNPOLL=0.100,NNFLOOD=-1.000,RHEAT=UNKNOWN,RPOLL=NORMAL,RFLOOD=UNKNOWN,PSI=0.00,AHA=0.00,CYCLONE=UNKNOWN,PTREND=0.00,HRPTS=0,SPO2PTS=0,RRPTS=0,TEMPPTS=0,AIVALID=1,NNSRC=FPGA,NNUS=129.2,WDTOK=1');
+    } else if (new URLSearchParams(location.search).get('case') === 'ai_unassessed_recovery') {
+      /* Recovering from unassessed pollution (-1.000) to valid (0.150) restores numeric % and subtitle. */
+      V.contact = true; V.hr = 72; V.spo2 = 98; V.hrv = 45; V.sqi = 90;
+      handleLine('[TRIAGE] NEWS2=0,LEVEL=0,FLAGS=0x00,RISK=UNKNOWN,NNHEAT=0.050,NNPOLL=-1.000,NNFLOOD=0.050,RHEAT=NORMAL,RPOLL=UNKNOWN,RFLOOD=NORMAL,PSI=0.00,AHA=0.00,CYCLONE=UNKNOWN,PTREND=0.00,HRPTS=0,SPO2PTS=0,RRPTS=0,TEMPPTS=0,AIVALID=1,NNSRC=FPGA,NNUS=129.2,WDTOK=1');
+      render();
+      handleLine('[TRIAGE] NEWS2=0,LEVEL=0,FLAGS=0x00,RISK=NORMAL,NNHEAT=0.050,NNPOLL=0.150,NNFLOOD=0.050,RHEAT=NORMAL,RPOLL=NORMAL,RFLOOD=NORMAL,PSI=0.00,AHA=0.00,CYCLONE=UNKNOWN,PTREND=0.00,HRPTS=0,SPO2PTS=0,RRPTS=0,TEMPPTS=0,AIVALID=1,NNSRC=FPGA,NNUS=129.2,WDTOK=1');
     } else {
       V.hr = 72; V.spo2 = 98; V.hrv = 42; V.rr = 15; V.sqi = 95; V.pi = 1.2;
       V.news2 = 0; V.risk = 'NORMAL'; V.level = 0; V.flags = 0; V.contact = true;
@@ -164,9 +183,10 @@ window.onerror = function (m) { window.__err = String(m); };
       hrv: txt('v-hrv'), hrvNote: txt('hrv-note'), hrvNumCol: col('v-hrv'),
       mHrv: txt('m-hrv'),
       gHeat: txt('g-heat-val'), gPoll: txt('g-poll-val'), gFlood: txt('g-flood-val'),
-      gPollSub: txt('g-poll-sub'), gPollCol: col('g-poll-val'),
+      gHeatSub: txt('g-heat-sub'), gPollSub: txt('g-poll-sub'), gFloodSub: txt('g-flood-sub'),
+      gPollCol: col('g-poll-val'),
       gPollBarWidth: document.getElementById('g-poll') ? document.getElementById('g-poll').style.width : '<missing>',
-      mlBackend: txt('ml-backend'),
+      mlBackend: txt('ml-backend'), mlBackendCol: col('ml-backend'),
       rr: txt('v-rr'), rrNumCol: col('v-rr'), rrNote: txt('rr-note'),
       pi: txt('m-pi'), idleRrNote: idleRrNote, hrSource: txt('hr-source'),
       psi: txt('psi-val'), aha: txt('aha-val'),
@@ -481,7 +501,7 @@ def check(case, r, expect):
 
 verify_gzip_header_sync()
 failures = []
-for case in ("zero", "healthy", "hrv_settle", "device_pts", "ai_declined", "ai_scored", "ai_pm_unassessed", "ai_mcu_fallback", "ai_resting_pm_unassessed", "ai_legacy_aivalid0_fpga", "nofinger", "sensor_missing", "ambient", "freezing", "pi", "stale",
+for case in ("zero", "healthy", "hrv_settle", "device_pts", "ai_declined", "ai_scored", "ai_pm_unassessed", "ai_mcu_fallback", "ai_resting_pm_unassessed", "ai_legacy_aivalid0_fpga", "ai_wdt_fault", "ai_nofinger_clears_nn", "ai_neg_heat_flood", "ai_unassessed_recovery", "nofinger", "sensor_missing", "ambient", "freezing", "pi", "stale",
              "pm_published", "pm_nodata", "pm_humid"):
     try:
         r = render(case)
@@ -566,6 +586,14 @@ for case in ("zero", "healthy", "hrv_settle", "device_pts", "ai_declined", "ai_s
         expect = {"gHeat": "5.0%", "gPoll": "--", "gFlood": "5.0%"}
     elif case == "ai_legacy_aivalid0_fpga":
         expect = {"gHeat": "--", "gPoll": "--", "gFlood": "--"}
+    elif case == "ai_wdt_fault":
+        expect = {"gHeat": "5.0%", "gPoll": "5.0%", "gFlood": "5.0%"}
+    elif case == "ai_nofinger_clears_nn":
+        expect = {"gHeat": "--", "gPoll": "--", "gFlood": "--"}
+    elif case == "ai_neg_heat_flood":
+        expect = {"gHeat": "--", "gPoll": "10.0%", "gFlood": "--"}
+    elif case == "ai_unassessed_recovery":
+        expect = {"gHeat": "5.0%", "gPoll": "15.0%", "gFlood": "5.0%"}
     elif case == "pm_published":
         # The published (corrected) value is the headline; the raw sensor value
         # and the confidence code sit under it.
@@ -622,6 +650,25 @@ for case in ("zero", "healthy", "hrv_settle", "device_pts", "ai_declined", "ai_s
         ml = r.get("mlBackend", "")
         if "FPGA" not in ml or "129.2" not in ml:
             bad.append("  mlBackend: expected 'FPGA' and '129.2', got %r" % ml)
+    elif case == "ai_wdt_fault":
+        ml = r.get("mlBackend", "")
+        if "WDT FAULT" not in ml:
+            bad.append("  mlBackend: expected 'WDT FAULT', got %r" % ml)
+        if "crimson" in r and r.get("mlBackendCol") != rgb(r["crimson"]):
+            bad.append("  mlBackendCol: expected crimson %s on WDT fault, got %r"
+                       % (rgb(r["crimson"]), r.get("mlBackendCol")))
+    elif case == "ai_nofinger_clears_nn":
+        ml = r.get("mlBackend", "")
+        if "AI IDLE" not in ml:
+            bad.append("  mlBackend: expected 'AI IDLE' after NO_FINGER, got %r" % ml)
+    elif case == "ai_neg_heat_flood":
+        if "not assessed" not in r.get("gHeatSub", "").lower():
+            bad.append("  gHeatSub: expected 'not assessed', got %r" % r.get("gHeatSub"))
+        if "not assessed" not in r.get("gFloodSub", "").lower():
+            bad.append("  gFloodSub: expected 'not assessed', got %r" % r.get("gFloodSub"))
+    elif case == "ai_unassessed_recovery":
+        if "not assessed" in r.get("gPollSub", "").lower():
+            bad.append("  gPollSub: stale 'not assessed' remained after recovery: %r" % r.get("gPollSub"))
 
     # An absent reading must not be painted in an alarm colour.
     if case == "zero" and neutral:

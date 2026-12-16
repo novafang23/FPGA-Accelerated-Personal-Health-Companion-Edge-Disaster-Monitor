@@ -2151,7 +2151,11 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
 
         risk_assessment_t final_risk;
         memset(&final_risk, 0, sizeof(final_risk));
-        final_risk.overall_risk = RISK_UNKNOWN;
+        final_risk.heat_risk      = RISK_UNKNOWN;
+        final_risk.pollution_risk = RISK_UNKNOWN;
+        final_risk.flood_risk     = RISK_UNKNOWN;
+        final_risk.cyclone_risk   = RISK_UNKNOWN;
+        final_risk.overall_risk   = RISK_UNKNOWN;
 
         /* Run when the vitals are ready OR the environment is valid. The
          * disaster hazards do not depend on the patient: gating the whole
