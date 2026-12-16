@@ -411,8 +411,8 @@ def main() -> int:
     bram0, bram1, meta = build_bram_images(W1, W2, W3, b1, b2, b3, scales)
     stats = verify_accuracy(W1, W2, W3, b1, b2, b3, scales, bram0, bram1)
 
-    # Canonical 0.25/0.50/0.70 thresholds yield 98.98% agreement on the 5,000-sample
-    # uniform [0,1]^6 grid (vs 99.19% under legacy 0.45); match audit_ai_pipeline.py's 98.0% gate.
+    # Canonical 0.25/0.50/0.70 thresholds yield 99.09% agreement on the 5,000-sample
+    # uniform [0,1]^6 grid (v2.1 QAT weights); match audit_ai_pipeline.py's 98.0% gate.
     if stats["mean_err"] >= 0.005 or stats["agree_pct"] < 98.0:
         print(
             f"ERROR: Fixed-point accuracy gate failed: mean_err={stats['mean_err']:.6f}, "

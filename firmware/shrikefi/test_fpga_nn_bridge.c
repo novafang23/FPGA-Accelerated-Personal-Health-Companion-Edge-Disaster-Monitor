@@ -125,20 +125,20 @@ int main(void) {
 
     /* 4. CMD 0xC1 NN reply parser + XOR CRC verifier (golden bytes from tb_forgefpga_system.v) */
     {
-        /* Heat-stroke golden reply: st=0x55 (wdt clear), out=(221,25,106), cyc=6460 (0x193C), crc=0xDE */
-        const uint8_t rx_ok[8] = { 0x00u, 0x55u, 221u, 25u, 106u, 0x19u, 0x3Cu, 0xDEu };
+        /* Heat-stroke golden reply (v2.1 QAT): st=0x55 (wdt clear), out=(239,43,1), cyc=6460 (0x193C), crc=0xB5 */
+        const uint8_t rx_ok[8] = { 0x00u, 0x55u, 239u, 43u, 1u, 0x19u, 0x3Cu, 0xB5u };
         uint8_t out_q[3] = { 0 };
         uint16_t cyc = 0u;
         bool wdt = true;
         check(shrikefi_fpga_verify_nn_reply(rx_ok, out_q, &cyc, &wdt) &&
-              out_q[0] == 221u && out_q[1] == 25u && out_q[2] == 106u &&
+              out_q[0] == 239u && out_q[1] == 43u && out_q[2] == 1u &&
               cyc == 6460u && !wdt,
-              "CMD 0xC1 verifier passes golden heat-stroke frame (6460 cycles, CRC 0xDE)");
+              "CMD 0xC1 verifier passes golden heat-stroke frame (6460 cycles, CRC 0xB5)");
 
-        /* Same frame with sticky watchdog bit set (st=0x5D, crc=0xD6 as in tb_forgefpga_system.v) */
-        const uint8_t rx_wdt[8] = { 0x00u, 0x5Du, 221u, 25u, 106u, 0x19u, 0x3Cu, 0xD6u };
+        /* Same frame with sticky watchdog bit set (st=0x5D, crc=0xBD as in tb_forgefpga_system.v) */
+        const uint8_t rx_wdt[8] = { 0x00u, 0x5Du, 239u, 43u, 1u, 0x19u, 0x3Cu, 0xBDu };
         check(shrikefi_fpga_verify_nn_reply(rx_wdt, out_q, &cyc, &wdt) && wdt,
-              "CMD 0xC1 verifier reports sticky WDT flag (st=0x5D, CRC 0xD6)");
+              "CMD 0xC1 verifier reports sticky WDT flag (st=0x5D, CRC 0xBD)");
 
         nn_output_t deq;
         nn_dequantize_outputs_u8(out_q, &nn_quant_params, &deq);
@@ -158,13 +158,13 @@ int main(void) {
               "CMD 0xC1 verifier rejects single-bit CRC corruption");
 
         /* Busy flag set -> MUST reject even with matching CRC */
-        uint8_t rx_busy[8] = { 0x00u, 0x57u, 221u, 25u, 106u, 0x19u, 0x3Cu, 0x00u };
+        uint8_t rx_busy[8] = { 0x00u, 0x57u, 239u, 43u, 1u, 0x19u, 0x3Cu, 0x00u };
         rx_busy[7] = (uint8_t)(rx_busy[1] ^ rx_busy[2] ^ rx_busy[3] ^ rx_busy[4] ^ rx_busy[5] ^ rx_busy[6]);
         check(!shrikefi_fpga_verify_nn_reply(rx_busy, out_q, &cyc, &wdt),
               "CMD 0xC1 verifier rejects nn_busy=1 reply");
 
         /* nn_done == 0 -> MUST reject */
-        uint8_t rx_not_done[8] = { 0x00u, 0x54u, 221u, 25u, 106u, 0x19u, 0x3Cu, 0x00u };
+        uint8_t rx_not_done[8] = { 0x00u, 0x54u, 239u, 43u, 1u, 0x19u, 0x3Cu, 0x00u };
         rx_not_done[7] = (uint8_t)(rx_not_done[1] ^ rx_not_done[2] ^ rx_not_done[3] ^ rx_not_done[4] ^ rx_not_done[5] ^ rx_not_done[6]);
         check(!shrikefi_fpga_verify_nn_reply(rx_not_done, out_q, &cyc, &wdt),
               "CMD 0xC1 verifier rejects nn_done=0 reply");

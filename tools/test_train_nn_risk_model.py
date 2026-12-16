@@ -12,9 +12,14 @@ HAS_NUMPY = importlib.util.find_spec("numpy") is not None
 class TestTrainNnRiskModel(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        sys.path.insert(0, str(REPO / "firmware" / "core"))
-        sys.path.insert(0, str(REPO / "tools"))
+        for p in (str(REPO / "firmware" / "core"), str(REPO / "tools")):
+            if p not in sys.path:
+                sys.path.insert(0, p)
+        import audit_ai_pipeline as aap
+        import export_fpga_nn_weights as exp
         import train_nn_risk_model as tnn
+        cls.aap = aap
+        cls.exp = exp
         cls.tnn = tnn
 
     def test_emit_int8_header_preserves_fpga_bridge_api(self):
@@ -34,10 +39,7 @@ class TestTrainNnRiskModel(unittest.TestCase):
         self.assertGreaterEqual(max(flood_scores), 0.70, "SCENARIOS must include a CRITICAL flood/cold-shock case")
 
     def test_all_scenarios_pass_shipped_int8_within_tolerance(self):
-        import audit_ai_pipeline as aap
-        import export_fpga_nn_weights as exp
-
-        int8_model = exp.parse_model(aap.INT8_INC_PATH)
+        int8_model = self.exp.parse_model(self.aap.INT8_INC_PATH)
         for label, hr, rmssd, spo2, temp, hum, pm25 in self.tnn.SCENARIOS:
             teacher = self.tnn.teacher_scores(hr, rmssd, spo2, temp, hum, pm25)
             x_norm = [
@@ -51,7 +53,7 @@ class TestTrainNnRiskModel(unittest.TestCase):
                     (pm25, "pm25"),
                 )
             ]
-            deployed = aap.forward_mcu_int8(int8_model, x_norm)
+            deployed = self.aap.forward_mcu_int8(int8_model, x_norm)
             for idx, axis in enumerate(("heat", "pollution", "flood")):
                 diff = abs(deployed[idx] - float(teacher[idx]))
                 self.assertLessEqual(
