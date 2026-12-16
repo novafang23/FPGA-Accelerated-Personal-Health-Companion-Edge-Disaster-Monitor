@@ -31,7 +31,7 @@ CANONICAL = {
     "FORGEFPGA_WNS": 4.789,
     "INT8_PARAMS": 619,
     "INT8_MACS": 576,
-    "TEACHER_AGREE": 88.39,
+    "TEACHER_AGREE": 91.79,
     "MIMIC_TOTAL": 16387,
     "MIMIC_ACC": 94.11,
     "MIMIC_SENS": 58.18,
@@ -56,10 +56,10 @@ def check_text_line(file_path, line_no, line, context_lines=None):
     if "docs/PROJECT_GUIDE.md" in clean:
         add_violation(file_path, line_no, "STALE-PATH", "Referenced nonexistent docs/PROJECT_GUIDE.md (use docs/PROJECT_CONTEXT.md)", clean)
 
-    # RULE: TEACHER - 88.39% or 88.47% without teacher/agreement/distil
-    if re.search(r"88\.(39|47)\s*%", clean, re.IGNORECASE):
+    # RULE: TEACHER - teacher-distillation agreement figures without teacher/agreement/distil
+    if re.search(r"(?:88\.(?:39|47)|91\.(?:79|52))\s*%", clean, re.IGNORECASE):
         if not re.search(r"teacher|agreement|distil|fidelity|synthetic", clean, re.IGNORECASE):
-            add_violation(file_path, line_no, "TEACHER", "88.39% quoted without 'teacher' / 'agreement' / 'distil' in context", clean)
+            add_violation(file_path, line_no, "TEACHER", "Teacher-agreement figure quoted without 'teacher' / 'agreement' / 'distil' in context", clean)
 
     # RULE: HOST-LATENCY - 0.44 us in sentence with ESP32 without host/x86
     if re.search(r"0\.44\s*(µs|us|microseconds)", clean, re.IGNORECASE):

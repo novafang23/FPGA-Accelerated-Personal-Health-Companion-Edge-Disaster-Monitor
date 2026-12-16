@@ -242,8 +242,9 @@ target. Testbench `hardware/zynq/tb_ppg_system.v` — 6/6 self-checking tests.
    256-byte chunks. Nothing is read back, so this call cannot confirm delivery and
    failure is non-fatal.
 3. Runtime v2.0 handshake: send `CMD 0xA0`, confirm magic `0x56` (`'V'`) and
-   version `0x20`, stream the 968-byte BRAM weight/Sigmoid image (`CMD 0xB0`),
-   and run a known-answer NPU parity check (`CMD 0xC0`/`0xC1` with XOR-CRC).
+   version `0x20`, stream the 944-byte BRAM weight/Sigmoid image (`CMD 0xB0`,
+   `BRAM0` 512 B + `BRAM1` 432 B), and confirm `weights_loaded = 1`. Because the
+   bitstream is weight-agnostic, v2.1 QAT weight upgrades require no bitstream rebuild.
 4. Regenerate and verify derived artefacts with:
    `python firmware/core/export_fpga_nn_weights.py --check`,
    `python hardware/shrikefi/gen_flat_source.py --check`, and
@@ -457,9 +458,9 @@ environment (`temp`, `hum`, `pm25`, `pressure`), `skintemp`/`skinsrc`/`skincal`/
 | Topology | 6 → 24 → 16 → 3 MLP |
 | INT8 parameters | **619 bytes** |
 | MACs | 576 |
-| Teacher agreement (FP32) | 88.47 % |
-| Teacher agreement (INT8, deployed) | 88.39 % (training split; `88.47 %` on 7,000-sample audit split — see [`AI_SYSTEM_AUDIT.md`](AI_SYSTEM_AUDIT.md)) |
-| Quantization parity (`0.25/0.50/0.70` tiers) | **98.98 %** FPGA NPU ↔ MCU-INT8 on `N=5,000` uniform `[0,1]^6` (`mean_err=0.002905`, `max_err=0.04210`); **99.00 %** FPGA↔MCU-INT8 & **97.03 %** FPGA↔FP32 on `N=7,000` synthetic split |
+| Teacher agreement (FP32, v2.1 QAT) | 91.52 % (teacher-distillation validation split; `90.60 %` on 7,000-sample audit split) |
+| Teacher agreement (INT8, deployed v2.1 QAT) | **91.79 %** (teacher-distillation validation split; `90.70 %` INT8 / `91.00 %` FPGA on 7,000-sample audit split; `94.42 %` on strict subject-held-out BIDMC+MIMIC clinical physiology; `0.00 %` warm-weather flood FP — see [`AI_SYSTEM_AUDIT.md`](AI_SYSTEM_AUDIT.md)) |
+| Quantization parity (`0.25/0.50/0.70` tiers) | **99.09 %** FPGA NPU ↔ MCU-INT8 on `N=5,000` uniform `[0,1]^6` (`mean_err=0.002466`, `max_err=0.03058`); **99.06 %** FPGA↔MCU-INT8 & **98.35 %** FPGA↔FP32 on `N=7,000` synthetic split; **100.00 %** Normal & Smog / **98.65 %** Heatwave FP32↔INT8 joint parity on MIMIC-III |
 | FPGA NPU RTL latency | **129.20 µs** deterministic (exact `6,460` cycles @ nominal 50 MHz OSC; 0 DSP, 0 FPU) |
 | Host MCU inference latency | **0.44 µs** on an x86-64 host at `-O2` |
 | ESP32-S3 latency | **not measured** — `nnbench` console command landed in firmware, awaiting on-device serial capture |
@@ -485,6 +486,20 @@ sub-sample precision.
 
 All 698 false negatives land in ELEVATED, none in NORMAL. Reproduce with
 `tools/mimic_clustered_stats.py`.
+
+### 7.4 Real-waveform PPG RTL + C benchmark (PhysioNet BIDMC)
+
+All 53 human ICU recordings (8 min each, 125 Hz PPG + simultaneous ECG + impedance
+RR) from PhysioNet BIDMC v1.0.0 were resampled to 100 Hz and replayed through
+VALOR's actual Verilog RTL (`moving_average_8tap.v` + `ppg_peak_detector.v`) and
+C DSP (`hrv_analysis.c`, `ppg_sqi.c`, `ppg_respiratory_rate.c`, `ppg_baseline_rr.c`)
+via `tools/benchmark_bidmc_ppg.py` (`4,806` settled windows):
+
+| Metric | Subject Median MAE | Subject Mean MAE (95 % CI) | Notes |
+|---|---|---|---|
+| Heart Rate (RTL + C vs. BIDMC Numerics) | **0.962 BPM** | 2.652 BPM (`1.561 – 4.026`) | Pearson `r = 0.9108`, `79.33 %` within ±3 BPM, `87.01 %` within ±5 BPM |
+| HRV RMSSD (100 Hz PPG vs. ECG R-peaks) | **12.987 ms** | 16.832 ms (`13.889 – 19.994`) | `r = 0.6057` — bounded by 10 ms optical sample floor (ECG Holter T4.1 still open) |
+| Respiratory Rate (C RSA+Baseline vs. Impedance) | **4.019 br/min** | 4.393 br/min (`3.652 – 5.178`) | `80.45 %` mean publication coverage |
 
 ---
 

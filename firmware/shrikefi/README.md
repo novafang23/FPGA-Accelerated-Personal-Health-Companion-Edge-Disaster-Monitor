@@ -12,7 +12,7 @@ SPI link protocol.
    UART (PMSA003 / PMS5003 particulate sensor) and the SSD1306 OLED.
 2. Configures the ForgeFPGA over **SPI2** from the v2.0 bitstream embedded in
    `forgefpga_bitstream.h` (`shrikefi_fpga_flash_init()`), verifies the v2.0
-   magic/version (`CMD 0xA0` → `0x56` / `0x20`), uploads the 968-byte quantized
+   magic/version (`CMD 0xA0` → `0x56` / `0x20`), uploads the 944-byte quantized
    INT8 NPU weights/biases/Sigmoid LUT (`nn_fpga_bram_image.h`) into North-bank
    `BRAM0` and `BRAM1` via `CMD 0xB0`, and confirms hardware parity.
 3. Streams raw IR samples to the FPGA over SPI2 (1 MHz, guarded by
@@ -99,7 +99,7 @@ are needed for it.
 
 The onboard blue LED (`D12`, `PIN_7`) serves dual hardware roles: during normal operation it flashes on each detected systolic crest, and if the ESP32-S3 halts or stops sending SPI transactions for **> 2.52 s**, the FPGA's autonomous 4-bit XNOR LFSR watchdog overrides `D12` with a **~6 Hz distress strobe** driven purely by the internal 50 MHz oscillator.
 
-With VALOR v2.0, `CMD 0xA0` returns an explicit hardware magic/version handshake (`0x56` `'V'`, status byte `{4'b0101, wdt_sticky, wt_ok, busy, done}`, `0x20` v2.0), and boot runs a known-answer NPU self-test after uploading the 968-byte BRAM weight image (`CMD 0xB0`). Every NPU readout (`CMD 0xC1`) is verified by a running XOR-CRC; if CRC fails or the FPGA is unavailable, inference transparently falls back to the MCU INT8 kernel (`nnsrc="MCU"` in `/status.json`). Run `nnbench` and `selftest` in the serial console to inspect live FPGA vs. MCU timing and link health.
+With VALOR v2.0, `CMD 0xA0` returns an explicit hardware magic/version handshake (`0x56` `'V'`, status byte `{4'b0101, wdt_sticky, wt_ok, busy, done}`, `0x20` v2.0), and boot verifies `weights_loaded` after uploading the 944-byte BRAM weight image (`CMD 0xB0`). Every NPU readout (`CMD 0xC1`) is verified by a running XOR-CRC; if CRC fails or the FPGA is unavailable, inference transparently falls back to the MCU INT8 kernel (`nnsrc="MCU"` in `/status.json`). Run `nnbench` and `selftest` in the serial console to inspect live FPGA vs. MCU timing and link health.
 
 ### Build configuration notes
 
