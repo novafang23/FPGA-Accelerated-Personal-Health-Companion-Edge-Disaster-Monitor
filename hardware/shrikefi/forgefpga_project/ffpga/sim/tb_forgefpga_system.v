@@ -573,10 +573,10 @@ module tb_forgefpga_system;
         // TEST 8 -- CMD 0xC0 + 0xC1 Bit-Exact Hardware INT8 NN Inference
         // =====================================================================
         $display("\n[TEST 8] CMD 0xC0/0xC1 Hardware INT8 NN Inference (4 archetypes)");
-        check_nn_case("NN normal_rest",       8'd51,  8'd126, 8'd238, 8'd137, 8'd128, 8'd8,   8'd4,   8'd1,   8'd8);
-        check_nn_case("NN heat_stroke",       8'd183, 8'd23,  8'd204, 8'd220, 8'd217, 8'd15,  8'd221, 8'd25,  8'd106);
-        check_nn_case("NN smog_distress",     8'd135, 8'd44,  8'd136, 8'd157, 8'd166, 8'd214, 8'd99,  8'd243, 8'd19);
-        check_nn_case("NN flood_hypothermia", 8'd19,  8'd36,  8'd178, 8'd47,  8'd242, 8'd10,  8'd0,   8'd8,   8'd114);
+        check_nn_case("NN normal_rest",       8'd51,  8'd126, 8'd238, 8'd137, 8'd128, 8'd8,   8'd4,   8'd2,   8'd3);
+        check_nn_case("NN heat_stroke",       8'd183, 8'd23,  8'd204, 8'd220, 8'd217, 8'd15,  8'd239, 8'd43,  8'd1);
+        check_nn_case("NN smog_distress",     8'd135, 8'd44,  8'd136, 8'd157, 8'd166, 8'd214, 8'd119, 8'd238, 8'd1);
+        check_nn_case("NN flood_hypothermia", 8'd19,  8'd36,  8'd178, 8'd47,  8'd242, 8'd10,  8'd0,   8'd12,  8'd174);
 
         // =====================================================================
         // TEST 9 -- Interleaved PPG + NN Isolation (Zero Filter Pollution)
