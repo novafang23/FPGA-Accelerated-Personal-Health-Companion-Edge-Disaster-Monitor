@@ -249,3 +249,7 @@ docs/media/
 hardware/pcb/rev0_carrier/gerbers/
 VALOR/gerbers/
 
+# ── External raw biomedical dataset caches (re-downloadable) ─
+data/external/
+
+
