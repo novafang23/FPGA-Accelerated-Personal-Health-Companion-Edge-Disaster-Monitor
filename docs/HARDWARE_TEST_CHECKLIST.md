@@ -89,7 +89,7 @@ Keep your fingertip resting gently (do not press hard enough to blanch capillari
 ### B4. Optical SpO2 Empirical R-Curve Calibration (Finger Cradle + Reference Oximeter)
 1. Wear a calibrated commercial fingertip pulse oximeter on the adjacent finger of the same hand.
 2. Capture 3–5 minutes of paired MAX30102 `RED/IR` ratio-of-ratios (`R`) and reference SpO2 readings (resting + mild breath-hold if comfortable).
-3. Fit the updated quadratic/linear SpO2 coefficients using [`tools/fit_spo2_calibration.py`](../tools/fit_spo2_calibration.py) and update the calibration constants in [`firmware/core/spo2_estimator.c`](../firmware/core/spo2_estimator.c) if bias exceeds ±2%.
+3. Fit the updated quadratic/linear SpO2 coefficients using [`tools/fit_spo2_calibration.py`](../tools/fit_spo2_calibration.py) and update the calibration constants in [`firmware/core/spo2_engine.c`](../firmware/core/spo2_engine.c) if bias exceeds ±2%.
 
 ---
 
