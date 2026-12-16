@@ -61,3 +61,22 @@ class TestTrainNnRiskModel(unittest.TestCase):
                     self.tnn.SCENARIO_TOL,
                     f"{label} [{axis}]: shipped INT8={deployed[idx]:.4f} vs teacher={teacher[idx]:.4f} (diff={diff:.4f})",
                 )
+
+    def test_v21_teachers_enforce_guards_and_alignment(self):
+        # Heat < 27 C guard and clamped NWS Rothfusz HI at 50 C / 65% RH
+        self.assertEqual(float(self.tnn.ctsi_score(150.0, 5.0, 26.5, 80.0)), 0.0)
+        self.assertAlmostEqual(float(self.tnn.ctsi_score(140.0, 8.0, 50.0, 65.0)), 100.0, places=5)
+        # Pollution <= 35 guard and EPA AQI Hazardous floor (>= 75.0 CRITICAL)
+        self.assertEqual(float(self.tnn.prsi_score(140.0, 85.0, 35.0, 8.0)), 0.0)
+        self.assertAlmostEqual(float(self.tnn.prsi_score(72.0, 98.0, 250.0, 45.0)), 75.0, places=5)
+        # Flood >= 20 C warm guard and wet-cold humidity weighting
+        self.assertEqual(float(self.tnn.flood_score(155.0, 48.0, 6.0, 80.0)), 0.0)
+        self.assertAlmostEqual(float(self.tnn.flood_score(42.0, 4.0, 6.0, 95.0)), 91.0, places=5)
+
+    def test_build_datasets_loads_bidmc_and_mimic_with_disjoint_subjects(self):
+        _, _, _, _, _, _, X_rt, Y_rt, meta = self.tnn.build_datasets(seed=42)
+        self.assertEqual(sum(meta["bidmc_subjects"]), 53)
+        self.assertEqual(sum(meta["mimic_subjects"]), 98)
+        self.assertGreater(meta["real_train_rows"], 0)
+        self.assertEqual(len(X_rt), len(Y_rt))
+        self.assertEqual(len(X_rt), 4000)

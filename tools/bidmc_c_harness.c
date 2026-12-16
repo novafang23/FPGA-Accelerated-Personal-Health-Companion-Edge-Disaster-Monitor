@@ -6,7 +6,7 @@
  *            scaled optical IR ADC readings in MAX30102 range ~100,000 +/- AC)
  *   argv[2]: path to RTL beat output file from tools/tb_bidmc_ppg_replay.v
  *            ("<sample_idx> <ibi_cycles>" per line, 10 cycles = 1 sample = 10 ms)
- *   argv[3]: path to output per-window CSV (10 s stride, 30 s lookback after settle)
+ *   argv[3]: path to output per-window CSV (5 s stride after 20 s warmup)
  *
  * Runs VALOR's actual embedded C DSP modules:
  *   - hrv_analysis.c (causal median reference + ratio gate + hrv_add_ibi/hrv_compute)

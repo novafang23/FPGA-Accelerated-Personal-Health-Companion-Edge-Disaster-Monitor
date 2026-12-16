@@ -264,6 +264,18 @@ class TestAuditAiPipeline(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any("98.0%" in e for e in errs))
 
+        bad_warm_flood = make_valid_metrics()
+        bad_warm_flood["teacher_drift"]["warm_heatwave_flood_fp_rate_pct"] = 2.5
+        ok, errs = aap.run_check(bad_warm_flood)
+        self.assertFalse(ok)
+        self.assertTrue(any("Warm-weather flood FP" in e for e in errs))
+
+        bad_heatwave_parity = make_valid_metrics()
+        bad_heatwave_parity["mimic_heatwave"]["fp32_vs_int8"]["joint_tier_agree_pct"] = 90.0
+        ok, errs = aap.run_check(bad_heatwave_parity)
+        self.assertFalse(ok)
+        self.assertTrue(any("MIMIC Heatwave" in e for e in errs))
+
 
 if __name__ == "__main__":
     unittest.main()

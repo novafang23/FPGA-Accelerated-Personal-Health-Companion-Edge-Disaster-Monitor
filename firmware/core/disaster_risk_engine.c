@@ -529,16 +529,14 @@ static risk_level_t assess_cold_stress_proxy(float bpm, const env_sensors_t *env
         score += 5.0f;
 
     /* Humidity (0-13 points). Wet cold removes heat far faster than dry cold.
-     * Gated on the temperature band: 80 % RH at 48 C is not a cold stressor,
-     * and without this gate a hot humid day scored as cold exposure. */
-    if (t < COLD_AMBIENT_COOL_C) {
-        if (rh >= COLD_HUMIDITY_VHIGH_PCT)
-            score += 13.0f;
-        else if (rh >= COLD_HUMIDITY_HIGH_PCT)
-            score += 8.0f;
-        else if (rh >= COLD_HUMIDITY_MOD_PCT)
-            score += 4.0f;
-    }
+     * Safe to apply unconditionally here because t >= COLD_AMBIENT_COOL_C
+     * already returned RISK_NORMAL above. */
+    if (rh >= COLD_HUMIDITY_VHIGH_PCT)
+        score += 13.0f;
+    else if (rh >= COLD_HUMIDITY_HIGH_PCT)
+        score += 8.0f;
+    else if (rh >= COLD_HUMIDITY_MOD_PCT)
+        score += 4.0f;
 
     /* Cardiac stress (0-30 points). Cold exposure is U-shaped: shivering
      * thermogenesis drives early tachycardia, while deep hypothermia drives
