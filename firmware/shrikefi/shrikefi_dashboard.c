@@ -12,7 +12,7 @@
  *      2. INTERACTIVE CLINICAL SIMULATION: Evaluates 6 extreme disaster & medical profiles.
  *  - Real-time animated medical Photoplethysmogram (PPG) oscilloscope with cardiac grid
  *  - Live digital displays for HR, SpO2, HRV (RMSSD), derived RR (Charlton 2018), and SQI (Karlen 2012)
- *  - Environmental telemetry: Temp, Humidity, and Neural-Calibrated PM2.5
+ *  - Environmental telemetry: Temp, Humidity, and EPA/Barkjohn-Corrected PM2.5
  *  - Peer-reviewed clinical indices: Moran's Physiological Strain Index (PSI) & AHA PM2.5 Autonomic Strain
  *  - Royal College of Physicians mNEWS2 Clinical Triage scoring with automated alert banner
  *  - INT8 Micro-Engine TinyML 3-Axis Risk Gauges (Heat, Pollution, Flood) on the shared 6->24->16->3 engine
@@ -197,6 +197,10 @@ typedef struct {
     risk_level_t news2_level;
     char news2_advisory[128];
     int alert_flags;
+    unsigned news2_hr_pts;
+    unsigned news2_spo2_pts;
+    unsigned news2_rr_pts;
+    unsigned news2_temp_pts;
     
     // TinyML INT8 Inference
     float heat_risk_pct;
@@ -204,6 +208,13 @@ typedef struct {
     float flood_risk_pct;
     risk_level_t overall_ai_risk;
     int ai_valid;
+
+    // Authoritative Device [TRIAGE] Metadata
+    int has_device_triage;
+    char nn_source[12];
+    float nn_latency_us;
+    int fpga_wdt_ok;
+    risk_level_t device_overall_risk;
     
     // UI State
     int active_scenario;
@@ -211,7 +222,7 @@ typedef struct {
     int is_serial_connected;
     HANDLE h_serial_port;
     HANDLE h_serial_thread;
-    int stop_serial_thread;
+    volatile LONG stop_serial_thread;
     char com_port_str[16];
     char status_bar_text[128];
     uint32_t frame_count;
@@ -219,6 +230,7 @@ typedef struct {
 } dashboard_state_t;
 
 static dashboard_state_t g_state;
+static CRITICAL_SECTION g_state_cs;
 static HWND g_hwnd_main = NULL;
 static HWND g_hwnd_edit_com = NULL;
 static HWND g_hwnd_btn_connect = NULL;
@@ -263,8 +275,112 @@ static int parse_pm_extras(const char *line, float *raw, char *conf, size_t conf
     p = strstr(line, "PMRAW=");
     if (p && raw && sscanf(p, "PMRAW=%f", raw) == 1) found = 1;
     p = strstr(line, "PMCONF=");
-    if (p && conf && conf_cap > 0 && sscanf(p, "PMCONF=%11s", conf) == 1) found = 1;
+    if (p && conf && conf_cap > 0 && sscanf(p, "PMCONF=%11[^,\r\n ]", conf) == 1) found = 1;
     return found;
+}
+
+static risk_level_t parse_risk_level_str(const char *s) {
+    if (!s) return RISK_UNKNOWN;
+    if (strcmp(s, "CRITICAL") == 0) return RISK_CRITICAL;
+    if (strcmp(s, "HIGH") == 0)     return RISK_HIGH;
+    if (strcmp(s, "MODERATE") == 0) return RISK_MODERATE;
+    if (strcmp(s, "NORMAL") == 0)   return RISK_NORMAL;
+    return RISK_UNKNOWN;
+}
+
+/* Parse authoritative [TRIAGE] telemetry emitted by the ESP32-S3 so the native
+ * desktop GUI renders the exact on-device NEWS2/TinyML/NPU verdicts instead of
+ * overwriting them with divergent local PC recomputation. */
+static int parse_triage_line(const char *line, dashboard_state_t *st) {
+    if (!line || !st || strncmp(line, "[TRIAGE] ", 9) != 0) return 0;
+
+    unsigned uval = 0;
+    float fval = 0.0f;
+    char tok[16];
+    const char *p;
+
+    p = strstr(line, "NEWS2=");
+    if (p && sscanf(p, "NEWS2=%u", &uval) == 1) st->news2_score = uval;
+
+    p = strstr(line, "LEVEL=");
+    if (p && sscanf(p, "LEVEL=%u", &uval) == 1 && uval <= (unsigned)RISK_CRITICAL) {
+        st->news2_level = (risk_level_t)uval;
+    }
+
+    p = strstr(line, "FLAGS=0x");
+    if (p && sscanf(p, "FLAGS=0x%x", &uval) == 1) st->alert_flags = (int)uval;
+
+    p = strstr(line, "RISK=");
+    if (p && sscanf(p, "RISK=%15[^,\r\n ]", tok) == 1) {
+        st->device_overall_risk = parse_risk_level_str(tok);
+        st->overall_ai_risk = st->device_overall_risk;
+    }
+
+    p = strstr(line, "NNHEAT=");
+    if (p && sscanf(p, "NNHEAT=%f", &fval) == 1) {
+        st->heat_risk_pct = (fval < 0.0f) ? -1.0f : (fval * 100.0f);
+    }
+    p = strstr(line, "NNPOLL=");
+    if (p && sscanf(p, "NNPOLL=%f", &fval) == 1) {
+        st->pollution_risk_pct = (fval < 0.0f) ? -1.0f : (fval * 100.0f);
+    }
+    p = strstr(line, "NNFLOOD=");
+    if (p && sscanf(p, "NNFLOOD=%f", &fval) == 1) {
+        st->flood_risk_pct = (fval < 0.0f) ? -1.0f : (fval * 100.0f);
+    }
+
+    p = strstr(line, "PSI=");
+    if (p && sscanf(p, "PSI=%f", &fval) == 1) st->moran_psi = fval;
+
+    p = strstr(line, "AHA=");
+    if (p && sscanf(p, "AHA=%f", &fval) == 1) st->aha_autonomic_strain = fval;
+
+    p = strstr(line, "HRPTS=");
+    if (p && sscanf(p, "HRPTS=%u", &uval) == 1) st->news2_hr_pts = uval;
+    p = strstr(line, "SPO2PTS=");
+    if (p && sscanf(p, "SPO2PTS=%u", &uval) == 1) st->news2_spo2_pts = uval;
+    p = strstr(line, "RRPTS=");
+    if (p && sscanf(p, "RRPTS=%u", &uval) == 1) st->news2_rr_pts = uval;
+    p = strstr(line, "TEMPPTS=");
+    if (p && sscanf(p, "TEMPPTS=%u", &uval) == 1) st->news2_temp_pts = uval;
+
+    p = strstr(line, "AIVALID=");
+    if (p && sscanf(p, "AIVALID=%u", &uval) == 1) {
+        st->ai_valid = (uval != 0u) ? 1 : 0;
+    }
+
+    p = strstr(line, "NNSRC=");
+    if (p) {
+        if (sscanf(p, "NNSRC=%11[^,\r\n ]", st->nn_source) != 1) {
+            st->nn_source[0] = '\0';
+        }
+    }
+
+    p = strstr(line, "NNUS=");
+    if (p && sscanf(p, "NNUS=%f", &fval) == 1) st->nn_latency_us = fval;
+
+    p = strstr(line, "WDTOK=");
+    if (p && sscanf(p, "WDTOK=%u", &uval) == 1) {
+        st->fpga_wdt_ok = (uval != 0u) ? 1 : 0;
+    }
+
+    if (st->alert_flags & ALERT_SIGNAL_NOISE) {
+        snprintf(st->news2_advisory, sizeof(st->news2_advisory),
+                 "Device signal hold (FLAGS=0x%02X): waiting for steady contact / clean PPG.",
+                 (unsigned)st->alert_flags);
+    } else {
+        snprintf(st->news2_advisory, sizeof(st->news2_advisory),
+                 "Authoritative device triage: %s (NEWS2=%u | NPU=%s %.0fus | WDT=%s).",
+                 risk_level_to_string(st->device_overall_risk),
+                 (unsigned)st->news2_score,
+                 st->nn_source[0] ? st->nn_source : "NONE",
+                 (double)st->nn_latency_us,
+                 st->fpga_wdt_ok ? "OK" : "OFF");
+    }
+
+    st->has_device_triage = 1;
+    st->last_packet_time_ms = GetTickCount();
+    return 1;
 }
 
 /* Apply the PM2.5 fields of a telemetry frame.
@@ -287,27 +403,34 @@ static void apply_pm_telemetry(const char *line, float published) {
 }
 
 static DWORD WINAPI SerialReaderThread(LPVOID lpParam) {
-    (void)lpParam;
+    HANDLE h_port = (HANDLE)lpParam;
     char chunk[256];
     char line_buf[512];
     int line_len = 0;
     DWORD bytesRead;
     
-    while (!g_state.stop_serial_thread && g_state.h_serial_port != INVALID_HANDLE_VALUE) {
-        if (ReadFile(g_state.h_serial_port, chunk, sizeof(chunk) - 1, &bytesRead, NULL) && bytesRead > 0) {
+    while (InterlockedCompareExchange(&g_state.stop_serial_thread, 0, 0) == 0 &&
+           h_port != INVALID_HANDLE_VALUE) {
+        if (ReadFile(h_port, chunk, sizeof(chunk) - 1, &bytesRead, NULL) && bytesRead > 0) {
             for (DWORD i = 0; i < bytesRead; i++) {
                 char c = chunk[i];
                 if (c == '\n' || c == '\r') {
                     if (line_len > 0) {
                         line_buf[line_len] = '\0';
                         
-                        float r_hr, r_spo2, r_rmssd, r_temp, r_hum, r_pm;
+                        float r_hr = 0.0f, r_spo2 = 0.0f, r_rmssd = 0.0f;
+                        float r_temp = 0.0f, r_hum = 0.0f, r_pm = -1.0f;
                         float r_rr = 0.0f, r_sqi = 0.95f;
                         int parsed = 0;
                         unsigned long r_ir = 0;
                         
+                        EnterCriticalSection(&g_state_cs);
+                        // Packet 0: Authoritative [TRIAGE] verdict from ESP32-S3
+                        if (strncmp(line_buf, "[TRIAGE] ", 9) == 0) {
+                            (void)parse_triage_line(line_buf, &g_state);
+                        }
                         // Packet 1: [TELEMETRY] HR=...
-                        if ((parsed = sscanf(line_buf, "[TELEMETRY] HR=%f,SPO2=%f,RMSSD=%f,TEMP=%f,HUM=%f,PM25=%f,RR=%f,SQI=%f",
+                        else if ((parsed = sscanf(line_buf, "[TELEMETRY] HR=%f,SPO2=%f,RMSSD=%f,TEMP=%f,HUM=%f,PM25=%f,RR=%f,SQI=%f",
                                    &r_hr, &r_spo2, &r_rmssd, &r_temp, &r_hum, &r_pm, &r_rr, &r_sqi)) >= 6) {
                             if (r_hr > 20.0f) g_state.hr = r_hr;
                             if (r_spo2 > 50.0f) g_state.spo2 = r_spo2;
@@ -315,7 +438,7 @@ static DWORD WINAPI SerialReaderThread(LPVOID lpParam) {
                             g_state.temp_c = r_temp;
                             g_state.humidity_pct = r_hum;
                             apply_pm_telemetry(line_buf, r_pm);
-                            if (parsed == 8) {
+                            if (parsed >= 8) {
                                 g_state.derived_rr = r_rr;
                                 g_state.sqi = r_sqi;
                             } else {
@@ -331,23 +454,36 @@ static DWORD WINAPI SerialReaderThread(LPVOID lpParam) {
                             g_state.humidity_pct = r_hum;
                             apply_pm_telemetry(line_buf, r_pm);
                             g_state.is_finger_present = 0;
+                            g_state.has_device_triage = 0;
+                            g_state.ai_valid = 0;
+                            g_state.heat_risk_pct = -1.0f;
+                            g_state.pollution_risk_pct = -1.0f;
+                            g_state.flood_risk_pct = -1.0f;
                             g_state.last_packet_time_ms = GetTickCount();
                         }
                         // Packet 2b: [TELEMETRY] ACQUIRING... - finger IS present
                         // and vitals are live, the HRV window simply has not
-                        // filled yet. Without this the firmware's pre-lock
-                        // packets were parsed as NO_FINGER and the HR/SpO2 they
-                        // carried were discarded.
-                        else if (sscanf(line_buf, "[TELEMETRY] ACQUIRING,HR=%f,SPO2=%f,RMSSD=%f,TEMP=%f,HUM=%f,PM25=%f",
-                                        &r_hr, &r_spo2, &r_rmssd, &r_temp, &r_hum, &r_pm) == 6) {
+                        // filled yet. Parse RR/SQI when present and clear stale AI scores.
+                        else if ((parsed = sscanf(line_buf, "[TELEMETRY] ACQUIRING,HR=%f,SPO2=%f,RMSSD=%f,TEMP=%f,HUM=%f,PM25=%f,RR=%f,SQI=%f",
+                                        &r_hr, &r_spo2, &r_rmssd, &r_temp, &r_hum, &r_pm, &r_rr, &r_sqi)) >= 6) {
                             if (r_hr > 20.0f) g_state.hr = r_hr;
                             if (r_spo2 > 50.0f) g_state.spo2 = r_spo2;
                             if (r_rmssd > 0.0f) g_state.rmssd = r_rmssd;
                             g_state.temp_c = r_temp;
                             g_state.humidity_pct = r_hum;
                             apply_pm_telemetry(line_buf, r_pm);
+                            if (parsed >= 8) {
+                                g_state.derived_rr = r_rr;
+                                g_state.sqi = r_sqi;
+                            } else {
+                                g_state.sqi = 0.60f;   /* older firmware without RR/SQI */
+                            }
                             g_state.is_finger_present = 1;
-                            g_state.sqi = 0.60f;   /* acquiring, not yet locked */
+                            g_state.has_device_triage = 0;
+                            g_state.ai_valid = 0;
+                            g_state.heat_risk_pct = -1.0f;
+                            g_state.pollution_risk_pct = -1.0f;
+                            g_state.flood_risk_pct = -1.0f;
                             g_state.last_packet_time_ms = GetTickCount();
                         }
                         // Packet 3: Real Optical Waveform Sample: [PPG] %lu
@@ -398,6 +534,7 @@ static DWORD WINAPI SerialReaderThread(LPVOID lpParam) {
                                 g_state.last_packet_time_ms = GetTickCount();
                             }
                         }
+                        LeaveCriticalSection(&g_state_cs);
                         line_len = 0;
                     }
                 } else if (line_len < (int)sizeof(line_buf) - 2) {
@@ -414,37 +551,46 @@ static void ConnectSerialPort(const char *port_name) {
     char full_path[32];
     snprintf(full_path, sizeof(full_path), "\\\\.\\%s", port_name);
     
-    g_state.h_serial_port = CreateFileA(
+    HANDLE h_port = CreateFileA(
         full_path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL
     );
     
-    if (g_state.h_serial_port == INVALID_HANDLE_VALUE) {
+    if (h_port == INVALID_HANDLE_VALUE) {
+        EnterCriticalSection(&g_state_cs);
         snprintf(g_state.status_bar_text, sizeof(g_state.status_bar_text),
                  "Could not open %s (device unplugged or busy). Reverting to Simulation Mode.", port_name);
+        LeaveCriticalSection(&g_state_cs);
         return;
     }
     
     DCB dcbSerialParams = {0};
     dcbSerialParams.DCBlength = sizeof(dcbSerialParams);
-    if (GetCommState(g_state.h_serial_port, &dcbSerialParams)) {
+    if (GetCommState(h_port, &dcbSerialParams)) {
         dcbSerialParams.BaudRate = CBR_115200;
         dcbSerialParams.ByteSize = 8;
         dcbSerialParams.StopBits = ONESTOPBIT;
         dcbSerialParams.Parity   = NOPARITY;
-        SetCommState(g_state.h_serial_port, &dcbSerialParams);
+        SetCommState(h_port, &dcbSerialParams);
     }
     
     COMMTIMEOUTS timeouts = {0};
     timeouts.ReadIntervalTimeout = 20;
     timeouts.ReadTotalTimeoutConstant = 20;
-    SetCommTimeouts(g_state.h_serial_port, &timeouts);
+    SetCommTimeouts(h_port, &timeouts);
     
-    g_state.stop_serial_thread = 0;
+    EnterCriticalSection(&g_state_cs);
+    g_state.h_serial_port = h_port;
+    InterlockedExchange(&g_state.stop_serial_thread, 0);
     g_state.has_live_ppg_stream = 0;
+    g_state.has_device_triage = 0;
+    g_state.ai_valid = 0;
+    g_state.nn_source[0] = '\0';
+    g_state.nn_latency_us = 0.0f;
+    g_state.fpga_wdt_ok = 0;
+    g_state.device_overall_risk = RISK_UNKNOWN;
     g_state.raw_ir_min = 0;
     g_state.raw_ir_max = 0;
     g_state.last_packet_time_ms = GetTickCount();
-    g_state.h_serial_thread = CreateThread(NULL, 0, SerialReaderThread, NULL, 0, NULL);
     g_state.is_serial_connected = 1;
     strncpy(g_state.com_port_str, port_name, sizeof(g_state.com_port_str) - 1);
     /* strncpy does not terminate when it truncates. These structs are
@@ -453,25 +599,47 @@ static void ConnectSerialPort(const char *port_name) {
     g_state.com_port_str[sizeof(g_state.com_port_str) - 1] = '\0';
     snprintf(g_state.status_bar_text, sizeof(g_state.status_bar_text),
              "ONLINE: Streaming LIVE physical sensor data from %s @ 115200 baud.", port_name);
+    g_state.h_serial_thread = CreateThread(NULL, 0, SerialReaderThread, (LPVOID)h_port, 0, NULL);
+    LeaveCriticalSection(&g_state_cs);
     SetWindowTextA(g_hwnd_btn_connect, "Disconnect");
 }
 
 static void DisconnectSerialPort(void) {
-    if (g_state.is_serial_connected) {
-        g_state.stop_serial_thread = 1;
-        if (g_state.h_serial_thread) {
-            WaitForSingleObject(g_state.h_serial_thread, 500);
-            CloseHandle(g_state.h_serial_thread);
-            g_state.h_serial_thread = NULL;
+    HANDLE h_thread = NULL;
+    HANDLE h_port = INVALID_HANDLE_VALUE;
+    int was_connected = 0;
+
+    EnterCriticalSection(&g_state_cs);
+    was_connected = g_state.is_serial_connected;
+    if (was_connected) {
+        InterlockedExchange(&g_state.stop_serial_thread, 1);
+        h_thread = g_state.h_serial_thread;
+        g_state.h_serial_thread = NULL;
+        h_port = g_state.h_serial_port;
+        g_state.h_serial_port = INVALID_HANDLE_VALUE;
+    }
+    LeaveCriticalSection(&g_state_cs);
+
+    if (was_connected) {
+        /* Join reader thread OUTSIDE g_state_cs to prevent deadlock. */
+        if (h_thread) {
+            WaitForSingleObject(h_thread, 500);
+            CloseHandle(h_thread);
         }
-        if (g_state.h_serial_port != INVALID_HANDLE_VALUE) {
-            CloseHandle(g_state.h_serial_port);
-            g_state.h_serial_port = INVALID_HANDLE_VALUE;
+        if (h_port != INVALID_HANDLE_VALUE) {
+            CloseHandle(h_port);
         }
+        EnterCriticalSection(&g_state_cs);
         g_state.is_serial_connected = 0;
         g_state.has_live_ppg_stream = 0;
+        g_state.has_device_triage = 0;
+        g_state.nn_source[0] = '\0';
+        g_state.nn_latency_us = 0.0f;
+        g_state.fpga_wdt_ok = 0;
+        g_state.device_overall_risk = RISK_UNKNOWN;
         snprintf(g_state.status_bar_text, sizeof(g_state.status_bar_text),
                  "Hardware disconnected. Reverted to interactive clinical simulation.");
+        LeaveCriticalSection(&g_state_cs);
         SetWindowTextA(g_hwnd_btn_connect, "Connect COM");
     }
 }
@@ -480,7 +648,11 @@ static void DisconnectSerialPort(void) {
 /* Real-Time Simulation & Live Hardware AI/Clinical Assessment Engine         */
 /* -------------------------------------------------------------------------- */
 static void UpdateTelemetryStep(void) {
-    if (g_state.is_paused) return;
+    EnterCriticalSection(&g_state_cs);
+    if (g_state.is_paused) {
+        LeaveCriticalSection(&g_state_cs);
+        return;
+    }
     
     const scenario_profile_t *target = &g_scenarios[g_state.active_scenario];
     
@@ -526,63 +698,54 @@ static void UpdateTelemetryStep(void) {
         g_state.pm25_conf[sizeof(g_state.pm25_conf) - 1] = '\0';
     }
     
-    /* 2. Peer-Reviewed Biomarkers */
-    g_state.moran_psi = disaster_calculate_moran_psi(curr_hr, g_state.temp_c, g_state.humidity_pct);
-    g_state.aha_autonomic_strain = disaster_calculate_aha_autonomic_strain(g_state.pm25_calibrated, g_state.rmssd);
-    
-    /* 3. Royal College of Physicians mNEWS2 Clinical Triage */
-    clinical_assessment_t clin_out;
-    clinical_vitals_assess_full(curr_hr, g_state.spo2, g_state.rmssd, g_state.derived_rr, g_state.sqi, &clin_out);
-    g_state.news2_score = clin_out.news2_score;
-    g_state.news2_level = (risk_level_t)clin_out.level;
-    g_state.alert_flags = clin_out.alert_flags;
-    strncpy(g_state.news2_advisory, clin_out.advisory, sizeof(g_state.news2_advisory) - 1);
-    g_state.news2_advisory[sizeof(g_state.news2_advisory) - 1] = '\0';
-    
-    /* 4. TinyML INT8 Neural Network Inference (6 -> 24 -> 16 -> 3) */
-    hrv_state_t hrv_snap;
-    memset(&hrv_snap, 0, sizeof(hrv_snap));
-    hrv_snap.rmssd = g_state.rmssd;
-    hrv_snap.mean_hr = curr_hr;
-    /* Readiness sentinel, not a sample count: disaster_assess_nn_int8() gates on
-     * hrv_is_ready(), the STRUCTURAL check that a window holds enough
-     * contiguous pairs to compute a value. This process has no beat-to-beat
-     * interval history, so the flag means "assessment permitted". The
-     * publication gate (30 beats / 20 s) is hrv_is_settled() inside the
-     * firmware, and the value it guards is still verified by the engine: a
-     * board that withholds RMSSD (0.0) makes the AI decline rather than
-     * scoring 0.0 as a collapsed HRV. */
-    hrv_snap.count = HRV_MIN_SAMPLES;
-    /* hrv_snap.sdnn is deliberately left at zero (from the memset above).
-     *
-     * A real SDNN is the sample standard deviation of beat-to-beat intervals.
-     * This process never sees IBIs: RMSSD arrives pre-computed over the telemetry
-     * link, whose frame carries HR/SpO2/RMSSD/TEMP/HUM/PM25 and no SDNN. Nothing
-     * on this path reads sdnn either -- disaster_assess_nn_int8() uses hrv->rmssd
-     * only -- so there is no value to fill in.
-     *
-     * This previously read `hrv_snap.sdnn = g_state.rmssd * 1.25f;`, which was an
-     * invented constant ratio dressed up as a measurement. It happened to be inert,
-     * but it is exactly the kind of number a later reader would trust and display.
-     * If SDNN is ever needed here, add it to the telemetry frame in
-     * main_shrikefi.c (which does compute a true SDNN via hrv_compute()) and parse
-     * it -- do not synthesise it locally. */
+    /* 2-4. Clinical biomarkers, mNEWS2, and TinyML INT8 inference.
+     *    When connected to live hardware that emits [TRIAGE], the ESP32-S3 is
+     *    the single source of truth — keep its authoritative verdicts intact.
+     *    Only run local PC computation in simulation mode (or before the first
+     *    [TRIAGE] arrives on legacy firmware when a finger is seated). */
+    if (!(g_state.is_serial_connected && g_state.has_device_triage)) {
+        g_state.moran_psi = disaster_calculate_moran_psi(curr_hr, g_state.temp_c, g_state.humidity_pct);
+        g_state.aha_autonomic_strain = disaster_calculate_aha_autonomic_strain(g_state.pm25_calibrated, g_state.rmssd);
+        
+        clinical_assessment_t clin_out;
+        clinical_vitals_assess_full(curr_hr, g_state.spo2, g_state.rmssd, g_state.derived_rr, g_state.sqi, &clin_out);
+        g_state.news2_score = clin_out.news2_score;
+        g_state.news2_level = (risk_level_t)clin_out.level;
+        g_state.alert_flags = clin_out.alert_flags;
+        g_state.news2_hr_pts   = clin_out.news2_hr_pts;
+        g_state.news2_spo2_pts = clin_out.news2_spo2_pts;
+        g_state.news2_rr_pts   = clin_out.news2_rr_pts;
+        g_state.news2_temp_pts = clin_out.news2_temp_pts;
+        strncpy(g_state.news2_advisory, clin_out.advisory, sizeof(g_state.news2_advisory) - 1);
+        g_state.news2_advisory[sizeof(g_state.news2_advisory) - 1] = '\0';
+        
+        if (!g_state.is_serial_connected) {
+            hrv_state_t hrv_snap;
+            memset(&hrv_snap, 0, sizeof(hrv_snap));
+            hrv_snap.rmssd = g_state.rmssd;
+            hrv_snap.mean_hr = curr_hr;
+            hrv_snap.count = HRV_MIN_SAMPLES;
 
-    env_sensors_t env_snap = {
-        .ambient_temp_c = g_state.temp_c,
-        .humidity_pct = g_state.humidity_pct,
-        .pm25 = g_state.pm25_calibrated,
-        .skin_temp_c = (g_state.temp_c > 30.0f) ? g_state.temp_c - 1.5f : 34.0f
-    };
-    risk_assessment_t nn_risk;
-    nn_output_t nn_out;
-    disaster_assess_nn_int8(&hrv_snap, g_state.spo2, curr_hr, &env_snap, &nn_risk, &nn_out);
-    
-    g_state.heat_risk_pct = nn_out.heat_score * 100.0f;
-    g_state.pollution_risk_pct = nn_out.pollution_score * 100.0f;
-    g_state.flood_risk_pct = nn_out.flood_score * 100.0f;
-    g_state.overall_ai_risk = nn_risk.overall_risk;
-    g_state.ai_valid = nn_out.valid ? 1 : 0;
+            /* Leave skin_temp_c = 0.0f (uninstrumented) so the disaster engine
+             * uses its documented BME280 cold-stress proxy instead of a fabricated
+             * skin temperature offset. */
+            env_sensors_t env_snap = {
+                .ambient_temp_c = g_state.temp_c,
+                .humidity_pct = g_state.humidity_pct,
+                .pm25 = g_state.pm25_calibrated,
+                .skin_temp_c = 0.0f
+            };
+            risk_assessment_t nn_risk;
+            nn_output_t nn_out;
+            disaster_assess_nn_int8(&hrv_snap, g_state.spo2, curr_hr, &env_snap, &nn_risk, &nn_out);
+            
+            g_state.heat_risk_pct = nn_out.heat_score * 100.0f;
+            g_state.pollution_risk_pct = nn_out.pollution_score * 100.0f;
+            g_state.flood_risk_pct = nn_out.flood_score * 100.0f;
+            g_state.overall_ai_risk = nn_risk.overall_risk;
+            g_state.ai_valid = nn_out.valid ? 1 : 0;
+        }
+    }
     
     /* 5. Oscilloscope Waveform Animation */
     // If not streaming raw optical samples from hardware, synthesize the realistic pulse wave:
@@ -619,6 +782,7 @@ static void UpdateTelemetryStep(void) {
     }
     
     g_state.frame_count++;
+    LeaveCriticalSection(&g_state_cs);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -799,6 +963,14 @@ static void DrawPulseDot(HDC hdc, int cx, int cy, int radius, COLORREF col, floa
 /* Main UI Rendering Routine (Double Buffered)                                */
 /* -------------------------------------------------------------------------- */
 static void RenderDashboard(HDC hdcMem, int width, int height) {
+    dashboard_state_t snap;
+    float osc_snap[OSC_POINTS];
+    int osc_head_snap;
+    EnterCriticalSection(&g_state_cs);
+    snap = g_state;
+    memcpy(osc_snap, s_osc_buffer, sizeof(osc_snap));
+    osc_head_snap = s_osc_head;
+    LeaveCriticalSection(&g_state_cs);
     
     /* Premium gradient background with subtle vignette */
     DrawGradientRect(hdcMem, 0, 0, width, height, COL_BG_GRAD_TOP, COL_BG_GRAD_BOT);
@@ -816,8 +988,8 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     LineTo(hdcMem, width, UI_HEADER_H);
     DeleteObject(hHeaderLine);
     
-    COLORREF pulseCol = (g_state.pulse_anim > 0.3f) ? COL_GREEN_BRT : COL_GREEN;
-        DrawPulseDot(hdcMem, UI_MARGIN + 8, 30, 8, pulseCol, (float)(g_state.frame_count % 200) / 100.0f);
+    COLORREF pulseCol = (snap.pulse_anim > 0.3f) ? COL_GREEN_BRT : COL_GREEN;
+        DrawPulseDot(hdcMem, UI_MARGIN + 8, 30, 8, pulseCol, (float)(snap.frame_count % 200) / 100.0f);
     
     SelectObject(hdcMem, g_font_header);
     SetBkMode(hdcMem, TRANSPARENT);
@@ -837,9 +1009,11 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
      * off the edge or into the middle of the header. */
     char badgeBuf[160];
     SelectObject(hdcMem, g_font_small);
-    if (g_state.is_serial_connected) {
+    if (snap.is_serial_connected) {
         SetTextColor(hdcMem, COL_GREEN_BRT);
-        snprintf(badgeBuf, sizeof(badgeBuf), "[MODE: LIVE HARDWARE ON %s]  [SENSORS: ACTIVE]  [TinyML: INT8]", g_state.com_port_str);
+        snprintf(badgeBuf, sizeof(badgeBuf), "[MODE: LIVE HARDWARE ON %s]  [SENSORS: ACTIVE]  [TinyML: %s]",
+                 snap.com_port_str,
+                 (snap.has_device_triage && snap.nn_source[0]) ? snap.nn_source : "INT8");
     } else {
         SetTextColor(hdcMem, COL_AMBER);
         snprintf(badgeBuf, sizeof(badgeBuf), "[MODE: SIMULATION DEMO]  [FPGA: Renesas Forge]  [TinyML: INT8 6->24->16->3]");
@@ -852,8 +1026,8 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     
     SetTextColor(hdcMem, COL_TEXT_MUTED);
     snprintf(badgeBuf, sizeof(badgeBuf), "%s | FPS: ~30 | TICK: %u",
-             g_state.is_serial_connected ? (g_state.is_finger_present ? "FINGER DETECTED (LOCKED)" : "TOUCH MAX30100 SENSOR...") : "SCENARIO SIMULATOR",
-             g_state.frame_count);
+             snap.is_serial_connected ? (snap.is_finger_present ? "FINGER DETECTED (LOCKED)" : "TOUCH MAX30102 SENSOR...") : "SCENARIO SIMULATOR",
+             snap.frame_count);
     {
         SIZE szB;
         GetTextExtentPoint32A(hdcMem, badgeBuf, (int)strlen(badgeBuf), &szB);
@@ -866,7 +1040,7 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     int osc_w = UI_CONTENT_W - UI_GUTTER - news_w;
     int osc_x = UI_MARGIN;
     int news_x = osc_x + osc_w + UI_GUTTER, news_y = osc_y;
-    const char *oscHeader = g_state.is_serial_connected ? 
+    const char *oscHeader = snap.is_serial_connected ? 
         "REAL-TIME OPTICAL PPG OSCILLOSCOPE (PHYSICAL MAX30100/MAX30102 AC WAVEFORM)" :
         "REAL-TIME PPG OPTICAL OSCILLOSCOPE (MAX30102 AC/DC SIMULATION EXTRACTION)";
     DrawDarkCard(hdcMem, osc_x, osc_y, osc_w, osc_h, oscHeader, COL_CYAN);
@@ -900,12 +1074,12 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     float scale_amp  = (float)(scr_h - 40);
     /* Draw glowing waveform with glow effect */
     for (int i = 1; i < scr_w && i < OSC_POINTS; i++) {
-        int prev_idx = (s_osc_head - scr_w + i - 1 + OSC_POINTS) % OSC_POINTS;
-        int curr_idx = (s_osc_head - scr_w + i + OSC_POINTS) % OSC_POINTS;
+        int prev_idx = (osc_head_snap - scr_w + i - 1 + OSC_POINTS * 2) % OSC_POINTS;
+        int curr_idx = (osc_head_snap - scr_w + i + OSC_POINTS * 2) % OSC_POINTS;
         int pp1 = scr_x + i - 1;
         int pp2 = scr_x + i;
-        float vp1 = s_osc_buffer[prev_idx];
-        float vp2 = s_osc_buffer[curr_idx];
+        float vp1 = osc_snap[prev_idx];
+        float vp2 = osc_snap[curr_idx];
         int ppy1 = (int)(baseline_y - vp1 * scale_amp);
         int ppy2 = (int)(baseline_y - vp2 * scale_amp);
         if (pp1 >= scr_x && pp1 < scr_x + scr_w) {
@@ -918,8 +1092,8 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     int prev_px = 0, prev_py = 0;
     
     for (int i = 0; i < scr_w && i < OSC_POINTS; i++) {
-        int buf_idx = (s_osc_head - scr_w + i + OSC_POINTS) % OSC_POINTS;
-        float val = s_osc_buffer[buf_idx];
+        int buf_idx = (osc_head_snap - scr_w + i + OSC_POINTS * 2) % OSC_POINTS;
+        float val = osc_snap[buf_idx];
         int px = scr_x + i;
         int py = (int)(baseline_y - val * scale_amp);
         
@@ -936,7 +1110,7 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     }
     
     /* Animated scan line over the waveform */
-    DrawScanLine(hdcMem, scr_x, scr_y, scr_w, g_state.frame_count);
+    DrawScanLine(hdcMem, scr_x, scr_y, scr_w, snap.frame_count);
     
     DeleteObject(hWavePen);
     
@@ -947,20 +1121,20 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     
     SelectObject(hdcMem, g_font_small);
     SetBkMode(hdcMem, TRANSPARENT);
-    SetTextColor(hdcMem, (g_state.sqi >= 0.70f) ? COL_GREEN_BRT : COL_AMBER);
+    SetTextColor(hdcMem, (snap.sqi >= 0.70f) ? COL_GREEN_BRT : COL_AMBER);
     char oscInfo[96];
-    if (g_state.is_serial_connected && !g_state.is_finger_present) {
+    if (snap.is_serial_connected && !snap.is_finger_present) {
         snprintf(oscInfo, sizeof(oscInfo), "TOUCH SENSOR: PLACE FINGER ON MAX30100/MAX30102 LED...");
     } else {
         snprintf(oscInfo, sizeof(oscInfo), "SQI: %.1f%% (%s) | %s | RATE: 100 Hz",
-                 g_state.sqi * 100.0f, (g_state.sqi >= 0.70f) ? "HOSPITAL GRADE" : "ARTIFACT DETECTED",
-                 g_state.is_serial_connected ? "REAL OPTICAL INPUT" : "SYNTHETIC AC");
+                 snap.sqi * 100.0f, (snap.sqi >= 0.70f) ? "HOSPITAL GRADE" : "ARTIFACT DETECTED",
+                 snap.is_serial_connected ? "REAL OPTICAL INPUT" : "SYNTHETIC AC");
     }
-    TextOutA(hdcMem, scr_x + 10, scr_y + 8, oscInfo, strlen(oscInfo));
+    TextOutA(hdcMem, scr_x + 10, scr_y + 8, oscInfo, (int)strlen(oscInfo));
     
     /* news_x / news_y / news_w / news_h are derived with the rest of row 1 above */
-    COLORREF triageCol = (g_state.news2_level == RISK_CRITICAL || g_state.news2_score >= 7) ? COL_RED :
-                         (g_state.news2_level == RISK_HIGH || g_state.news2_score >= 5) ? COL_AMBER : COL_GREEN;
+    COLORREF triageCol = (snap.news2_level == RISK_CRITICAL || snap.news2_score >= 7) ? COL_RED :
+                         (snap.news2_level == RISK_HIGH || snap.news2_score >= 5) ? COL_AMBER : COL_GREEN;
     DrawDarkCard(hdcMem, news_x, news_y, news_w, news_h, "ROYAL COLLEGE OF PHYSICIANS mNEWS2 TRIAGE", triageCol);
     
     RECT rcNewsBox = { news_x + 18, news_y + 36, news_x + 140, news_y + 115 };
@@ -971,26 +1145,25 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     SelectObject(hdcMem, g_font_large_val);
     SetTextColor(hdcMem, RGB(0, 0, 0));
     char szScore[16];
-    snprintf(szScore, sizeof(szScore), "%u", g_state.news2_score);
+    snprintf(szScore, sizeof(szScore), "%u", snap.news2_score);
     DrawTextA(hdcMem, szScore, -1, &rcNewsBox, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     
     SelectObject(hdcMem, g_font_title);
     SetTextColor(hdcMem, triageCol);
-    const char *szRiskTitle = (g_state.news2_score >= 7 || g_state.news2_level == RISK_CRITICAL) ? "CRITICAL EMERGENCY" :
-                              (g_state.news2_score >= 5 || g_state.news2_level == RISK_HIGH) ? "HIGH ALERT / URGENT" :
-                              (g_state.news2_score >= 1) ? "LOW RISK / MONITOR" : "STABLE / NORMAL";
-    TextOutA(hdcMem, news_x + 150, news_y + 40, szRiskTitle, strlen(szRiskTitle));
+    const char *szRiskTitle = (snap.news2_score >= 7 || snap.news2_level == RISK_CRITICAL) ? "CRITICAL EMERGENCY" :
+                              (snap.news2_score >= 5 || snap.news2_level == RISK_HIGH) ? "HIGH ALERT / URGENT" :
+                              (snap.news2_score >= 1) ? "LOW RISK / MONITOR" : "STABLE / NORMAL";
+    TextOutA(hdcMem, news_x + 150, news_y + 40, szRiskTitle, (int)strlen(szRiskTitle));
     
     SelectObject(hdcMem, g_font_small);
     SetTextColor(hdcMem, COL_TEXT_MUTED);
     TEXTOUT(hdcMem, news_x + 150, news_y + 66, "National Early Warning Score (mNEWS2)");
     
     char subBreakdown[96];
-    snprintf(subBreakdown, sizeof(subBreakdown), "HR Pt: +%d | SpO2 Pt: +%d | RR Pt: +%d",
-             (g_state.hr <= 40 || g_state.hr > 130) ? 3 : (g_state.hr > 110) ? 2 : (g_state.hr <= 50 || g_state.hr > 90) ? 1 : 0,
-             (g_state.spo2 <= 91) ? 3 : (g_state.spo2 <= 93) ? 2 : (g_state.spo2 <= 95) ? 1 : 0,
-             (g_state.derived_rr <= 8 || g_state.derived_rr >= 25) ? 3 : (g_state.derived_rr >= 21) ? 2 : (g_state.derived_rr <= 11) ? 1 : 0);
-    TextOutA(hdcMem, news_x + 150, news_y + 88, subBreakdown, strlen(subBreakdown));
+    snprintf(subBreakdown, sizeof(subBreakdown), "HR +%u | SpO2 +%u | RR +%u | Temp +%u",
+             snap.news2_hr_pts, snap.news2_spo2_pts,
+             snap.news2_rr_pts, snap.news2_temp_pts);
+    TextOutA(hdcMem, news_x + 150, news_y + 88, subBreakdown, (int)strlen(subBreakdown));
     
     RECT rcAdv = { news_x + 18, news_y + 128, news_x + news_w - 18, news_y + 205 };
     HBRUSH hAdvBg = CreateSolidBrush(RGB(30, 36, 46));
@@ -1004,7 +1177,7 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     SelectObject(hdcMem, g_font_small);
     SetTextColor(hdcMem, COL_TEXT_MAIN);
     RECT rcText = { rcAdv.left + 10, rcAdv.top + 8, rcAdv.right - 10, rcAdv.bottom - 8 };
-    DrawTextA(hdcMem, g_state.news2_advisory, -1, &rcText, DT_WORDBREAK);
+    DrawTextA(hdcMem, snap.news2_advisory, -1, &rcText, DT_WORDBREAK);
     
     // ROW 2: Primary Vitals
     /* Five cards fill UI_CONTENT_W exactly: 4 x 234 + 236 + 4 gutters = 1220. */
@@ -1012,19 +1185,19 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     
     // Card 1: Heart Rate
     int c1_x = UI_MARGIN, c1_w = 234;
-    COLORREF hrCol = (g_state.hr > 120.0f || g_state.hr < 45.0f) ? COL_RED :
-                     (g_state.hr > 100.0f || g_state.hr < 55.0f) ? COL_AMBER : COL_GREEN_BRT;
+    COLORREF hrCol = (snap.hr > 120.0f || snap.hr < 45.0f) ? COL_RED :
+                     (snap.hr > 100.0f || snap.hr < 55.0f) ? COL_AMBER : COL_GREEN_BRT;
     DrawDarkCard(hdcMem, c1_x, r2_y, c1_w, r2_h, "HEART RATE", hrCol);
     
     char szVal[32];
-    if (g_state.is_serial_connected && !g_state.is_finger_present) {
+    if (snap.is_serial_connected && !snap.is_finger_present) {
         snprintf(szVal, sizeof(szVal), "--");
     } else {
-        snprintf(szVal, sizeof(szVal), "%.0f", g_state.hr);
+        snprintf(szVal, sizeof(szVal), "%.0f", snap.hr);
     }
     SelectObject(hdcMem, g_font_large_val);
     SetTextColor(hdcMem, hrCol);
-    TextOutA(hdcMem, c1_x + 18, r2_y + 36, szVal, strlen(szVal));
+    TextOutA(hdcMem, c1_x + 18, r2_y + 36, szVal, (int)strlen(szVal));
     
     SelectObject(hdcMem, g_font_title);
     SetTextColor(hdcMem, COL_TEXT_MUTED);
@@ -1032,21 +1205,21 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     
     SelectObject(hdcMem, g_font_small);
     SetTextColor(hdcMem, COL_TEXT_MUTED);
-    TEXTOUT(hdcMem, c1_x + 18, r2_y + 96, g_state.is_serial_connected ? "Live MAX30100 Optical" : "Resting Target: 60-100");
+    TEXTOUT(hdcMem, c1_x + 18, r2_y + 96, snap.is_serial_connected ? "Live MAX30102 Optical" : "Resting Target: 60-100");
     
     // Card 2: SpO2
     int c2_x = 266, c2_w = 234;
-    COLORREF spo2Col = (g_state.spo2 < 90.0f) ? COL_RED : (g_state.spo2 < 95.0f) ? COL_AMBER : COL_CYAN;
+    COLORREF spo2Col = (snap.spo2 < 90.0f) ? COL_RED : (snap.spo2 < 95.0f) ? COL_AMBER : COL_CYAN;
     DrawDarkCard(hdcMem, c2_x, r2_y, c2_w, r2_h, "BLOOD OXYGEN (SpO2)", spo2Col);
     
-    if (g_state.is_serial_connected && !g_state.is_finger_present) {
+    if (snap.is_serial_connected && !snap.is_finger_present) {
         snprintf(szVal, sizeof(szVal), "--");
     } else {
-        snprintf(szVal, sizeof(szVal), "%.1f", g_state.spo2);
+        snprintf(szVal, sizeof(szVal), "%.1f", snap.spo2);
     }
     SelectObject(hdcMem, g_font_large_val);
     SetTextColor(hdcMem, spo2Col);
-    TextOutA(hdcMem, c2_x + 18, r2_y + 36, szVal, strlen(szVal));
+    TextOutA(hdcMem, c2_x + 18, r2_y + 36, szVal, (int)strlen(szVal));
     
     SelectObject(hdcMem, g_font_title);
     SetTextColor(hdcMem, COL_TEXT_MUTED);
@@ -1054,21 +1227,21 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     
     SelectObject(hdcMem, g_font_small);
     SetTextColor(hdcMem, COL_TEXT_MUTED);
-    TEXTOUT(hdcMem, c2_x + 18, r2_y + 96, g_state.is_serial_connected ? "Red/IR Ratio Calibration" : "Red/IR Ratio R: 0.62");
+    TEXTOUT(hdcMem, c2_x + 18, r2_y + 96, snap.is_serial_connected ? "Red/IR Ratio Calibration" : "Red/IR Ratio R: 0.62");
     
     // Card 3: HRV RMSSD
     int c3_x = 512, c3_w = 234;
-    COLORREF hrvCol = (g_state.rmssd < 15.0f) ? COL_RED : (g_state.rmssd < 25.0f) ? COL_AMBER : COL_GREEN_BRT;
+    COLORREF hrvCol = (snap.rmssd < 15.0f) ? COL_RED : (snap.rmssd < 25.0f) ? COL_AMBER : COL_GREEN_BRT;
     DrawDarkCard(hdcMem, c3_x, r2_y, c3_w, r2_h, "HRV (RMSSD)", hrvCol);
     
-    if (g_state.is_serial_connected && !g_state.is_finger_present) {
+    if (snap.is_serial_connected && !snap.is_finger_present) {
         snprintf(szVal, sizeof(szVal), "--");
     } else {
-        snprintf(szVal, sizeof(szVal), "%.1f", g_state.rmssd);
+        snprintf(szVal, sizeof(szVal), "%.1f", snap.rmssd);
     }
     SelectObject(hdcMem, g_font_large_val);
     SetTextColor(hdcMem, hrvCol);
-    TextOutA(hdcMem, c3_x + 18, r2_y + 36, szVal, strlen(szVal));
+    TextOutA(hdcMem, c3_x + 18, r2_y + 36, szVal, (int)strlen(szVal));
     
     SelectObject(hdcMem, g_font_title);
     SetTextColor(hdcMem, COL_TEXT_MUTED);
@@ -1080,14 +1253,14 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     
     // Card 4: Derived Resp Rate
     int c4_x = 758, c4_w = 234;
-    COLORREF rrCol = (g_state.derived_rr > 26.0f || g_state.derived_rr < 9.0f) ? COL_RED :
-                    (g_state.derived_rr > 21.0f || g_state.derived_rr < 11.0f) ? COL_AMBER : COL_CYAN;
+    COLORREF rrCol = (snap.derived_rr > 26.0f || snap.derived_rr < 9.0f) ? COL_RED :
+                    (snap.derived_rr > 21.0f || snap.derived_rr < 11.0f) ? COL_AMBER : COL_CYAN;
     DrawDarkCard(hdcMem, c4_x, r2_y, c4_w, r2_h, "RESPIRATORY RATE (PPG-RR)", rrCol);
     
-    snprintf(szVal, sizeof(szVal), "%.0f", g_state.derived_rr);
+    snprintf(szVal, sizeof(szVal), "%.0f", snap.derived_rr);
     SelectObject(hdcMem, g_font_large_val);
     SetTextColor(hdcMem, rrCol);
-    TextOutA(hdcMem, c4_x + 18, r2_y + 36, szVal, strlen(szVal));
+    TextOutA(hdcMem, c4_x + 18, r2_y + 36, szVal, (int)strlen(szVal));
     
     SelectObject(hdcMem, g_font_title);
     SetTextColor(hdcMem, COL_TEXT_MUTED);
@@ -1099,65 +1272,65 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     
     // Card 5: SQI
     int c5_x = 1004, c5_w = 236;
-    COLORREF sqiCol = (g_state.sqi < 0.50f) ? COL_RED : (g_state.sqi < 0.75f) ? COL_AMBER : COL_GREEN_BRT;
+    COLORREF sqiCol = (snap.sqi < 0.50f) ? COL_RED : (snap.sqi < 0.75f) ? COL_AMBER : COL_GREEN_BRT;
     DrawDarkCard(hdcMem, c5_x, r2_y, c5_w, r2_h, "SIGNAL QUALITY (SQI)", sqiCol);
     
-    snprintf(szVal, sizeof(szVal), "%.0f%%", g_state.sqi * 100.0f);
+    snprintf(szVal, sizeof(szVal), "%.0f%%", snap.sqi * 100.0f);
     SelectObject(hdcMem, g_font_large_val);
     SetTextColor(hdcMem, sqiCol);
-    TextOutA(hdcMem, c5_x + 18, r2_y + 36, szVal, strlen(szVal));
+    TextOutA(hdcMem, c5_x + 18, r2_y + 36, szVal, (int)strlen(szVal));
     
-    DrawProgressBar(hdcMem, c5_x + 18, r2_y + 86, c5_w - 36, 12, g_state.sqi * 100.0f, sqiCol);
+    DrawProgressBar(hdcMem, c5_x + 18, r2_y + 86, c5_w - 36, 12, snap.sqi * 100.0f, sqiCol);
     
     SelectObject(hdcMem, g_font_small);
     SetTextColor(hdcMem, COL_TEXT_MUTED);
-    TEXTOUT(hdcMem, c5_x + 18, r2_y + 104, (g_state.sqi >= 0.65f) ? "Artifact Filter: PASSED" : "ARTIFACT DETECTED (GATED)");
+    TEXTOUT(hdcMem, c5_x + 18, r2_y + 104, (snap.sqi >= 0.65f) ? "Artifact Filter: PASSED" : "ARTIFACT DETECTED (GATED)");
     
     // ROW 3: Environment & Stress Indices
     /* Four cards fill UI_CONTENT_W: 298 + 258 + 318 + 310 + 3 gutters = 1220. */
     int r3_y = r2_y + r2_h + UI_GUTTER, r3_h = 135;
     
     int e1_x = UI_MARGIN, e1_w = 298;
-    COLORREF tempCol = (g_state.temp_c > 40.0f || g_state.temp_c < 12.0f) ? COL_RED :
-                       (g_state.temp_c > 35.0f || g_state.temp_c < 18.0f) ? COL_AMBER : COL_GREEN_BRT;
+    COLORREF tempCol = (snap.temp_c > 40.0f || snap.temp_c < 12.0f) ? COL_RED :
+                       (snap.temp_c > 35.0f || snap.temp_c < 18.0f) ? COL_AMBER : COL_GREEN_BRT;
     DrawDarkCard(hdcMem, e1_x, r3_y, e1_w, r3_h, "AMBIENT TEMPERATURE", tempCol);
     
-    snprintf(szVal, sizeof(szVal), "%.1f C", g_state.temp_c);
+    snprintf(szVal, sizeof(szVal), "%.1f C", snap.temp_c);
     SelectObject(hdcMem, g_font_med_val);
     SetTextColor(hdcMem, tempCol);
-    TextOutA(hdcMem, e1_x + 18, r3_y + 34, szVal, strlen(szVal));
+    TextOutA(hdcMem, e1_x + 18, r3_y + 34, szVal, (int)strlen(szVal));
     
     /* Bar spans 0-50 C so the reading has a visual position, matching the
      * progress bars on the humidity and PM2.5 cards in this row. */
-    float temp_pct = (g_state.temp_c / 50.0f) * 100.0f;
+    float temp_pct = (snap.temp_c / 50.0f) * 100.0f;
     if (temp_pct < 0.0f) temp_pct = 0.0f;
     if (temp_pct > 100.0f) temp_pct = 100.0f;
     DrawProgressBar(hdcMem, e1_x + 18, r3_y + 76, e1_w - 36, 12, temp_pct, tempCol);
     
     SelectObject(hdcMem, g_font_small);
     SetTextColor(hdcMem, tempCol);
-    const char *szTempBand = (g_state.temp_c > 40.0f) ? "EXTREME HEAT - DANGER" :
-                             (g_state.temp_c > 35.0f) ? "HIGH HEAT" :
-                             (g_state.temp_c < 12.0f) ? "COLD EXPOSURE RISK" :
-                             (g_state.temp_c < 18.0f) ? "COOL" : "NOMINAL RANGE";
-    TextOutA(hdcMem, e1_x + 18, r3_y + 98, szTempBand, strlen(szTempBand));
+    const char *szTempBand = (snap.temp_c > 40.0f) ? "EXTREME HEAT - DANGER" :
+                             (snap.temp_c > 35.0f) ? "HIGH HEAT" :
+                             (snap.temp_c < 12.0f) ? "COLD EXPOSURE RISK" :
+                             (snap.temp_c < 18.0f) ? "COOL" : "NOMINAL RANGE";
+    TextOutA(hdcMem, e1_x + 18, r3_y + 98, szTempBand, (int)strlen(szTempBand));
     
     int e2_x = 330, e2_w = 258;
     DrawDarkCard(hdcMem, e2_x, r3_y, e2_w, r3_h, "RELATIVE HUMIDITY (SHT31/BME280)", COL_CYAN);
     
-    snprintf(szVal, sizeof(szVal), "%.1f %%", g_state.humidity_pct);
+    snprintf(szVal, sizeof(szVal), "%.1f %%", snap.humidity_pct);
     SelectObject(hdcMem, g_font_med_val);
     SetTextColor(hdcMem, COL_CYAN);
-    TextOutA(hdcMem, e2_x + 18, r3_y + 34, szVal, strlen(szVal));
+    TextOutA(hdcMem, e2_x + 18, r3_y + 34, szVal, (int)strlen(szVal));
     
-    DrawProgressBar(hdcMem, e2_x + 18, r3_y + 76, e2_w - 36, 12, g_state.humidity_pct, COL_CYAN);
+    DrawProgressBar(hdcMem, e2_x + 18, r3_y + 76, e2_w - 36, 12, snap.humidity_pct, COL_CYAN);
     
     SelectObject(hdcMem, g_font_small);
     SetTextColor(hdcMem, COL_TEXT_MUTED);
-    TEXTOUT(hdcMem, e2_x + 18, r3_y + 98, (g_state.humidity_pct > 80.0f) ? "Hygroscopic Growth Active" : "Comfort Zone: 40-60%");
+    TEXTOUT(hdcMem, e2_x + 18, r3_y + 98, (snap.humidity_pct > 80.0f) ? "Hygroscopic Growth Active" : "Comfort Zone: 40-60%");
     
     int e3_x = 600, e3_w = 318;
-    const int pm_aqi = disaster_epa_pm25_aqi(g_state.pm25_calibrated);
+    const int pm_aqi = disaster_epa_pm25_aqi(snap.pm25_calibrated);
     const char *pm_cat = disaster_epa_pm25_category(pm_aqi);
     COLORREF pmCol = (pm_aqi < 0)      ? COL_TEXT_MUTED :
                      (pm_aqi <= 50)    ? COL_GREEN_BRT :
@@ -1165,25 +1338,25 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
                      (pm_aqi <= 150)   ? COL_AMBER : COL_RED;
     DrawDarkCard(hdcMem, e3_x, r3_y, e3_w, r3_h, "PM2.5 AIR QUALITY (EPA-CORRECTED)", pmCol);
 
-    if (g_state.pm25_calibrated < 0.0f) {
+    if (snap.pm25_calibrated < 0.0f) {
         snprintf(szVal, sizeof(szVal), "-- (not assessed)");
     } else {
-        snprintf(szVal, sizeof(szVal), "%.0f ug/m3", g_state.pm25_calibrated);
+        snprintf(szVal, sizeof(szVal), "%.0f ug/m3", snap.pm25_calibrated);
     }
     SelectObject(hdcMem, g_font_med_val);
     SetTextColor(hdcMem, pmCol);
-    TextOutA(hdcMem, e3_x + 18, r3_y + 34, szVal, strlen(szVal));
+    TextOutA(hdcMem, e3_x + 18, r3_y + 34, szVal, (int)strlen(szVal));
 
     SelectObject(hdcMem, g_font_small);
     SetTextColor(hdcMem, COL_TEXT_MUTED);
     char szRawPm[80];
-    if (g_state.pm25_calibrated < 0.0f) {
+    if (snap.pm25_calibrated < 0.0f) {
         snprintf(szRawPm, sizeof(szRawPm), "No PM2.5 reading - not a clean-air report");
     } else {
         snprintf(szRawPm, sizeof(szRawPm), "Raw PMS5003: %.0f ug/m3  (%s)",
-                 g_state.pm25_raw, g_state.pm25_conf[0] ? g_state.pm25_conf : "OK");
+                 snap.pm25_raw, snap.pm25_conf[0] ? snap.pm25_conf : "OK");
     }
-    TextOutA(hdcMem, e3_x + 18, r3_y + 76, szRawPm, strlen(szRawPm));
+    TextOutA(hdcMem, e3_x + 18, r3_y + 76, szRawPm, (int)strlen(szRawPm));
 
     char szAqi[80];
     if (pm_aqi < 0) {
@@ -1192,7 +1365,7 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
         snprintf(szAqi, sizeof(szAqi), "AQI %d: %s", pm_aqi, pm_cat);
     }
     SetTextColor(hdcMem, pmCol);
-    TextOutA(hdcMem, e3_x + 18, r3_y + 98, szAqi, strlen(szAqi));
+    TextOutA(hdcMem, e3_x + 18, r3_y + 98, szAqi, (int)strlen(szAqi));
     
     int e4_x = 930, e4_w = 310;
     DrawDarkCard(hdcMem, e4_x, r3_y, e4_w, r3_h, "PEER-REVIEWED PHYSIOLOGICAL STRESS", COL_PURPLE);
@@ -1202,23 +1375,23 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     TEXTOUT(hdcMem, e4_x + 18, r3_y + 30, "Moran's Physiological Strain (PSI 0-10):");
     
     char szPsi[48];
-    COLORREF psiCol = (g_state.moran_psi >= 7.0f) ? COL_RED : (g_state.moran_psi >= 4.0f) ? COL_AMBER : COL_GREEN_BRT;
-    snprintf(szPsi, sizeof(szPsi), "%.2f / 10.0 (%s)", g_state.moran_psi,
-             (g_state.moran_psi >= 7.0f) ? "HIGH HEAT STRAIN" : (g_state.moran_psi >= 4.0f) ? "MODERATE" : "LOW");
+    COLORREF psiCol = (snap.moran_psi >= 7.0f) ? COL_RED : (snap.moran_psi >= 4.0f) ? COL_AMBER : COL_GREEN_BRT;
+    snprintf(szPsi, sizeof(szPsi), "%.2f / 10.0 (%s)", snap.moran_psi,
+             (snap.moran_psi >= 7.0f) ? "HIGH HEAT STRAIN" : (snap.moran_psi >= 4.0f) ? "MODERATE" : "LOW");
     SetTextColor(hdcMem, psiCol);
-    TextOutA(hdcMem, e4_x + 18, r3_y + 48, szPsi, strlen(szPsi));
-    DrawProgressBar(hdcMem, e4_x + 18, r3_y + 68, e4_w - 36, 8, g_state.moran_psi * 10.0f, psiCol);
+    TextOutA(hdcMem, e4_x + 18, r3_y + 48, szPsi, (int)strlen(szPsi));
+    DrawProgressBar(hdcMem, e4_x + 18, r3_y + 68, e4_w - 36, 8, snap.moran_psi * 10.0f, psiCol);
     
     SetTextColor(hdcMem, COL_TEXT_MUTED);
     TEXTOUT(hdcMem, e4_x + 18, r3_y + 82, "AHA (Brook 2010) PM2.5-HRV Autonomic Strain:");
     
     char szAha[48];
-    COLORREF ahaCol = (g_state.aha_autonomic_strain >= 0.70f) ? COL_RED : (g_state.aha_autonomic_strain >= 0.40f) ? COL_AMBER : COL_CYAN;
-    snprintf(szAha, sizeof(szAha), "%.2f / 1.0 (%s)", g_state.aha_autonomic_strain,
-             (g_state.aha_autonomic_strain >= 0.70f) ? "SEVERE VAGAL SUPPRESSION" : (g_state.aha_autonomic_strain >= 0.40f) ? "ELEVATED" : "OPTIMAL");
+    COLORREF ahaCol = (snap.aha_autonomic_strain >= 0.70f) ? COL_RED : (snap.aha_autonomic_strain >= 0.40f) ? COL_AMBER : COL_CYAN;
+    snprintf(szAha, sizeof(szAha), "%.2f / 1.0 (%s)", snap.aha_autonomic_strain,
+             (snap.aha_autonomic_strain >= 0.70f) ? "SEVERE VAGAL SUPPRESSION" : (snap.aha_autonomic_strain >= 0.40f) ? "ELEVATED" : "OPTIMAL");
     SetTextColor(hdcMem, ahaCol);
-    TextOutA(hdcMem, e4_x + 18, r3_y + 98, szAha, strlen(szAha));
-    DrawProgressBar(hdcMem, e4_x + 18, r3_y + 116, e4_w - 36, 8, g_state.aha_autonomic_strain * 100.0f, ahaCol);
+    TextOutA(hdcMem, e4_x + 18, r3_y + 98, szAha, (int)strlen(szAha));
+    DrawProgressBar(hdcMem, e4_x + 18, r3_y + 116, e4_w - 36, 8, snap.aha_autonomic_strain * 100.0f, ahaCol);
     
     // ROW 4: TinyML INT8 Inference
     int r4_y = r3_y + r3_h + UI_GUTTER, r4_h = 110, r4_w = UI_CONTENT_W;
@@ -1235,35 +1408,35 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
      * the scores stay 0, so "0.0% (NORMAL)" would be an all-clear for a
      * hazard nobody assessed. Gating on !ai_valid (not overall_ai_risk ==
      * RISK_UNKNOWN) keeps scored Heat & Flood visible when only PM2.5 is absent. */
-    int ai_declined = !g_state.ai_valid;
-    int heat_unassessed = (!ai_declined && g_state.heat_risk_pct < 0.0f);
+    int ai_declined = !snap.ai_valid;
+    int heat_unassessed = (!ai_declined && snap.heat_risk_pct < 0.0f);
     COLORREF cR1 = (ai_declined || heat_unassessed) ? COL_TEXT_MUTED :
-                   (g_state.heat_risk_pct >= 70.0f) ? COL_RED :
-                   (g_state.heat_risk_pct >= 50.0f) ? COL_AMBER :
-                   (g_state.heat_risk_pct >= 25.0f) ? COL_AMBER : COL_GREEN_BRT;
-    const char *lblR1 = (g_state.heat_risk_pct >= 70.0f) ? "CRITICAL" :
-                        (g_state.heat_risk_pct >= 50.0f) ? "HIGH" :
-                        (g_state.heat_risk_pct >= 25.0f) ? "MODERATE" : "NORMAL";
+                   (snap.heat_risk_pct >= 70.0f) ? COL_RED :
+                   (snap.heat_risk_pct >= 50.0f) ? COL_AMBER :
+                   (snap.heat_risk_pct >= 25.0f) ? COL_AMBER : COL_GREEN_BRT;
+    const char *lblR1 = (snap.heat_risk_pct >= 70.0f) ? "CRITICAL" :
+                        (snap.heat_risk_pct >= 50.0f) ? "HIGH" :
+                        (snap.heat_risk_pct >= 25.0f) ? "MODERATE" : "NORMAL";
     SetTextColor(hdcMem, (ai_declined || heat_unassessed) ? COL_TEXT_MUTED : COL_TEXT_MAIN);
     if (ai_declined) {
         snprintf(szRisk1, sizeof(szRisk1), "HEAT STROKE RISK: -- (AI declined: no HRV)");
     } else if (heat_unassessed) {
         snprintf(szRisk1, sizeof(szRisk1), "HEAT STROKE RISK: -- (not assessed)");
     } else {
-        snprintf(szRisk1, sizeof(szRisk1), "HEAT STROKE RISK: %.1f%% (%s)", g_state.heat_risk_pct, lblR1);
+        snprintf(szRisk1, sizeof(szRisk1), "HEAT STROKE RISK: %.1f%% (%s)", snap.heat_risk_pct, lblR1);
     }
-    TextOutA(hdcMem, ax1_x, ax1_y, szRisk1, strlen(szRisk1));
-    DrawProgressBar(hdcMem, ax1_x, ax1_y + 20, meter_w, meter_h, (ai_declined || heat_unassessed) ? 0.0f : g_state.heat_risk_pct, cR1);
+    TextOutA(hdcMem, ax1_x, ax1_y, szRisk1, (int)strlen(szRisk1));
+    DrawProgressBar(hdcMem, ax1_x, ax1_y + 20, meter_w, meter_h, (ai_declined || heat_unassessed) ? 0.0f : snap.heat_risk_pct, cR1);
     
     int ax2_x = 452, ax2_y = r4_y + 36;
-    int poll_unassessed = (!ai_declined && g_state.pollution_risk_pct < 0.0f);
+    int poll_unassessed = (!ai_declined && snap.pollution_risk_pct < 0.0f);
     COLORREF cR2 = (ai_declined || poll_unassessed) ? COL_TEXT_MUTED :
-                   (g_state.pollution_risk_pct >= 70.0f) ? COL_RED :
-                   (g_state.pollution_risk_pct >= 50.0f) ? COL_AMBER :
-                   (g_state.pollution_risk_pct >= 25.0f) ? COL_AMBER : COL_GREEN_BRT;
-    const char *lblR2 = (g_state.pollution_risk_pct >= 70.0f) ? "CRITICAL" :
-                        (g_state.pollution_risk_pct >= 50.0f) ? "HIGH" :
-                        (g_state.pollution_risk_pct >= 25.0f) ? "MODERATE" : "NORMAL";
+                   (snap.pollution_risk_pct >= 70.0f) ? COL_RED :
+                   (snap.pollution_risk_pct >= 50.0f) ? COL_AMBER :
+                   (snap.pollution_risk_pct >= 25.0f) ? COL_AMBER : COL_GREEN_BRT;
+    const char *lblR2 = (snap.pollution_risk_pct >= 70.0f) ? "CRITICAL" :
+                        (snap.pollution_risk_pct >= 50.0f) ? "HIGH" :
+                        (snap.pollution_risk_pct >= 25.0f) ? "MODERATE" : "NORMAL";
     char szRisk2[64];
     SetTextColor(hdcMem, (ai_declined || poll_unassessed) ? COL_TEXT_MUTED : COL_TEXT_MAIN);
     if (ai_declined) {
@@ -1271,20 +1444,20 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     } else if (poll_unassessed) {
         snprintf(szRisk2, sizeof(szRisk2), "POLLUTION / SMOG RISK: -- (no PM2.5 sensor)");
     } else {
-        snprintf(szRisk2, sizeof(szRisk2), "POLLUTION / SMOG RISK: %.1f%% (%s)", g_state.pollution_risk_pct, lblR2);
+        snprintf(szRisk2, sizeof(szRisk2), "POLLUTION / SMOG RISK: %.1f%% (%s)", snap.pollution_risk_pct, lblR2);
     }
-    TextOutA(hdcMem, ax2_x, ax2_y, szRisk2, strlen(szRisk2));
-    DrawProgressBar(hdcMem, ax2_x, ax2_y + 20, meter_w, meter_h, (ai_declined || poll_unassessed) ? 0.0f : g_state.pollution_risk_pct, cR2);
+    TextOutA(hdcMem, ax2_x, ax2_y, szRisk2, (int)strlen(szRisk2));
+    DrawProgressBar(hdcMem, ax2_x, ax2_y + 20, meter_w, meter_h, (ai_declined || poll_unassessed) ? 0.0f : snap.pollution_risk_pct, cR2);
     
     int ax3_x = 868, ax3_y = r4_y + 36;
-    int flood_unassessed = (!ai_declined && g_state.flood_risk_pct < 0.0f);
+    int flood_unassessed = (!ai_declined && snap.flood_risk_pct < 0.0f);
     COLORREF cR3 = (ai_declined || flood_unassessed) ? COL_TEXT_MUTED :
-                   (g_state.flood_risk_pct >= 70.0f) ? COL_RED :
-                   (g_state.flood_risk_pct >= 50.0f) ? COL_AMBER :
-                   (g_state.flood_risk_pct >= 25.0f) ? COL_AMBER : COL_GREEN_BRT;
-    const char *lblR3 = (g_state.flood_risk_pct >= 70.0f) ? "CRITICAL" :
-                        (g_state.flood_risk_pct >= 50.0f) ? "HIGH" :
-                        (g_state.flood_risk_pct >= 25.0f) ? "MODERATE" : "NORMAL";
+                   (snap.flood_risk_pct >= 70.0f) ? COL_RED :
+                   (snap.flood_risk_pct >= 50.0f) ? COL_AMBER :
+                   (snap.flood_risk_pct >= 25.0f) ? COL_AMBER : COL_GREEN_BRT;
+    const char *lblR3 = (snap.flood_risk_pct >= 70.0f) ? "CRITICAL" :
+                        (snap.flood_risk_pct >= 50.0f) ? "HIGH" :
+                        (snap.flood_risk_pct >= 25.0f) ? "MODERATE" : "NORMAL";
     char szRisk3[64];
     SetTextColor(hdcMem, (ai_declined || flood_unassessed) ? COL_TEXT_MUTED : COL_TEXT_MAIN);
     if (ai_declined) {
@@ -1292,14 +1465,25 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     } else if (flood_unassessed) {
         snprintf(szRisk3, sizeof(szRisk3), "FLOOD / COLD SHOCK: -- (not assessed)");
     } else {
-        snprintf(szRisk3, sizeof(szRisk3), "FLOOD / COLD SHOCK: %.1f%% (%s)", g_state.flood_risk_pct, lblR3);
+        snprintf(szRisk3, sizeof(szRisk3), "FLOOD / COLD SHOCK: %.1f%% (%s)", snap.flood_risk_pct, lblR3);
     }
-    TextOutA(hdcMem, ax3_x, ax3_y, szRisk3, strlen(szRisk3));
-    DrawProgressBar(hdcMem, ax3_x, ax3_y + 20, meter_w, meter_h, (ai_declined || flood_unassessed) ? 0.0f : g_state.flood_risk_pct, cR3);
+    TextOutA(hdcMem, ax3_x, ax3_y, szRisk3, (int)strlen(szRisk3));
+    DrawProgressBar(hdcMem, ax3_x, ax3_y + 20, meter_w, meter_h, (ai_declined || flood_unassessed) ? 0.0f : snap.flood_risk_pct, cR3);
     
     SelectObject(hdcMem, g_font_small);
     SetTextColor(hdcMem, COL_TEXT_MUTED);
-    TEXTOUT(hdcMem, 36, r4_y + 78, "MIMIC-III triage 94.11% (16,387 recs) | Teacher agreement 91.79% INT8 QAT | INT8 weights 619 B | FPGA/MCU parity 99.09%");
+    if (snap.is_serial_connected && snap.has_device_triage) {
+        char aiFooter[160];
+        snprintf(aiFooter, sizeof(aiFooter),
+                 "LIVE DEVICE NPU | Backend: %s | Latency: %.1f us | FPGA WDT: %s | Overall Risk: %s | INT8 weights 619 B",
+                 snap.nn_source[0] ? snap.nn_source : "NONE",
+                 snap.nn_latency_us,
+                 snap.fpga_wdt_ok ? "OK" : "OFF/TRIP",
+                 risk_level_to_string(snap.device_overall_risk));
+        TEXTOUT(hdcMem, 36, r4_y + 78, aiFooter);
+    } else {
+        TEXTOUT(hdcMem, 36, r4_y + 78, "MIMIC-III triage 94.11% (16,387 recs) | Teacher agreement 91.79% INT8 QAT | INT8 weights 619 B | FPGA/MCU parity 99.09%");
+    }
     
     /* ROW 5: bottom status band.
      *
@@ -1324,7 +1508,7 @@ static void RenderDashboard(HDC hdcMem, int width, int height) {
     SetTextColor(hdcMem, COL_CYAN);
     TEXTOUT(hdcMem, UI_MARGIN, st_y, "SYSTEM STATUS:");
     SetTextColor(hdcMem, COL_TEXT_MUTED);
-    TextOutA(hdcMem, UI_MARGIN + 102, st_y, g_state.status_bar_text, (int)strlen(g_state.status_bar_text));
+    TextOutA(hdcMem, UI_MARGIN + 102, st_y, snap.status_bar_text, (int)strlen(snap.status_bar_text));
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1421,23 +1605,30 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 if (g_state.is_serial_connected) {
                     DisconnectSerialPort();
                 }
+                EnterCriticalSection(&g_state_cs);
                 g_state.active_scenario = wmId - IDC_BTN_SCENARIO_1;
                 snprintf(g_state.status_bar_text, sizeof(g_state.status_bar_text),
                          "Switched to scenario [%d]: %s (%s)",
                          g_state.active_scenario + 1,
                          g_scenarios[g_state.active_scenario].name,
                          g_scenarios[g_state.active_scenario].description);
+                LeaveCriticalSection(&g_state_cs);
             } else if (wmId == IDC_BTN_PAUSE) {
+                int paused_now;
+                EnterCriticalSection(&g_state_cs);
                 g_state.is_paused = !g_state.is_paused;
-                SetWindowTextA(g_hwnd_btn_pause, g_state.is_paused ? "> Run" : "|| Pause");
+                paused_now = g_state.is_paused;
                 snprintf(g_state.status_bar_text, sizeof(g_state.status_bar_text),
-                         g_state.is_paused ? "Simulation paused." : "Simulation resumed.");
+                         paused_now ? "Simulation paused." : "Simulation resumed.");
+                LeaveCriticalSection(&g_state_cs);
+                SetWindowTextA(g_hwnd_btn_pause, paused_now ? "> Run" : "|| Pause");
             } else if (wmId == IDC_BTN_CONNECT) {
                 if (g_state.is_serial_connected) {
                     DisconnectSerialPort();
                 } else {
                     char port[16];
                     GetWindowTextA(g_hwnd_edit_com, port, sizeof(port) - 1);
+                    port[sizeof(port) - 1] = '\0';
                     ConnectSerialPort(port);
                 }
             }
@@ -1525,6 +1716,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     srand((unsigned int)time(NULL));
     
     memset(&g_state, 0, sizeof(g_state));
+    InitializeCriticalSection(&g_state_cs);
     g_state.hr = 72.0f;
     g_state.spo2 = 98.5f;
     g_state.rmssd = 38.0f;
@@ -1536,6 +1728,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     g_state.pm25_calibrated = 12.0f;
     g_state.active_scenario = 0;
     g_state.h_serial_port = INVALID_HANDLE_VALUE;
+    g_state.device_overall_risk = RISK_UNKNOWN;
     strncpy(g_state.com_port_str, "COM4", sizeof(g_state.com_port_str) - 1);
     strncpy(g_state.status_bar_text, "Ready. Enter COM port and click 'Connect COM' for live hardware, or select a scenario below.",
             sizeof(g_state.status_bar_text) - 1);
@@ -1552,6 +1745,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     wc.hIconSm       = LoadIcon(NULL, IDI_APPLICATION);
     
     if (!RegisterClassExA(&wc)) {
+        DeleteCriticalSection(&g_state_cs);
         MessageBoxA(NULL, "Failed to register window class!", "Error", MB_ICONERROR);
         return 1;
     }
@@ -1570,6 +1764,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     );
     
     if (!hwnd) {
+        DeleteCriticalSection(&g_state_cs);
         MessageBoxA(NULL, "Failed to create main dashboard window!", "Error", MB_ICONERROR);
         return 1;
     }
@@ -1583,5 +1778,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         DispatchMessageA(&msg);
     }
     
+    DeleteCriticalSection(&g_state_cs);
     return (int)msg.wParam;
 }

@@ -136,6 +136,7 @@ typedef struct {
     float perfusion_index;      /* AC/DC ratio percent from the SQI window     */
     float skin_temp_c;          /* clinical skin temp from TMP117 (0 = uninstrumented/settling) */
     uint8_t skin_temp_valid;    /* 1 when TMP117 is thermally settled and contact is active */
+    skin_therm_state_t skin_therm_state; /* mirrored from Core 1 skin_thermal_t for cross-task reads */
     /* The estimator's own inputs for the respiratory rate, published so the
      * thresholds can be set from measurements of real data rather than from
      * first principles. On hardware RR published in 4 of 118 frames in one
@@ -1048,7 +1049,7 @@ static void task_ppg_accelerator(void *pvParameters) {
              * adopt the current sample) instead of integrating for seconds. */
             s_rail_red = (raw_red == 0 || raw_red == 255) ? (uint8_t)(s_rail_red + 1) : 0;
             s_rail_ir  = (raw_ir  == 0 || raw_ir  == 255) ? (uint8_t)(s_rail_ir  + 1) : 0;
-            const uint8_t rail_limit = (uint8_t)(PPG_FIFO_RATE_HZ * 3 / 10); /* 300 ms at 25 Hz */
+            const uint8_t rail_limit = (uint8_t)(PPG_FIFO_RATE_HZ * 3 / 10); /* 300 ms at PPG_FIFO_RATE_HZ */
             if (s_rail_red > rail_limit) { s_base_red = 0; s_rail_red = 0; }
             if (s_rail_ir  > rail_limit) { s_base_ir  = 0; s_rail_ir  = 0; }
 
@@ -1806,7 +1807,10 @@ static void sos_render_card(ssd1306_t *d, uint32_t active_ms, sos_trigger_t trig
     snprintf(line, sizeof(line), "LOC: %s", loc);
     ssd1306_draw_string(d, 0, 45, line);
 
-    uint32_t cancel_pct = sos_cancel_progress_pct((uint32_t)(esp_timer_get_time() / 1000));
+    uint32_t sos_card_now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+    sos_lock();
+    uint32_t cancel_pct = sos_cancel_progress_pct(sos_card_now_ms);
+    sos_unlock();
     if (cancel_pct > 0) {
         snprintf(line, sizeof(line), "HOLD TO CANCEL %2u%%", (unsigned)cancel_pct);
         ssd1306_draw_string(d, 0, 54, line);
@@ -1848,6 +1852,7 @@ static void task_disaster_monitor(void *pvParameters) {
         float rrdepth_pub = 0.0f;
         float rrconf_pub  = 0.0f;
         float ratio_r_pub = 0.0f;
+        float spo2_raw_pub = 0.0f;
 
         /* Persistent environmental sensor state (prevents collapse to 0.0C on momentary packet drops) */
         static float s_last_temp = -100.0f; /* invalid until a real BME280 sample */
@@ -1914,6 +1919,9 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
          * a coarse, dust-dominated aerosol is the one case where the PMS5003
          * UNDER-reads PM2.5 and the correction must be suppressed. */
         pms5003_data_t pms_data;
+        pms5003_expire_data(&s_pms5003,
+                            (uint32_t)(esp_timer_get_time() / 1000ULL),
+                            10000u);
         const bool pms_ok = (read_pms5003_data(&pms_data) == 0 && pms_data.valid);
         if (pms_ok) {
             s_last_pm25 = (float)pms_data.pm2_5_atm;
@@ -2031,6 +2039,7 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
             g_state.pm25_confidence  = (uint8_t)pm25_reading.confidence;
             g_state.skin_temp_c      = pub_skin_temp;
             g_state.skin_temp_valid  = s_skin_probe_valid ? 1 : 0;
+            g_state.skin_therm_state = s_skin_therm.state;
             xSemaphoreGive(s_data_mutex);
         }
 
@@ -2055,6 +2064,7 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
         /* Get latest HR/HRV/SpO2 from Core 0 */
         if (xSemaphoreTake(s_data_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
             if (g_state.heart_rate > 30.0f) hr = g_state.heart_rate;
+            spo2_raw_pub = g_state.spo2_percent;
             spo2 = g_state.spo2_valid ? g_state.spo2_percent : 0.0f;
             hrv_snapshot.rmssd = g_state.hrv_rmssd;
             hrv_snapshot.sdnn = g_state.hrv_sdnn;
@@ -2170,11 +2180,11 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
              * neutral input to a triage score, it is an optimistic one. */
             const float engine_spo2 = spo2;
 
-            /* When a TMP117 clinical temperature sensor is fitted and settled,
-             * env.skin_temp_c carries the measured skin temperature. If TMP117 is
-             * absent or still settling, skin_temp_c is 0.0f (unavailable): the
-             * disaster engine automatically falls back to its documented BME280
-             * ambient cold-stress proxy, and NEWS2 defaults to unmeasured temp. */
+            /* env.skin_temp_c is intentionally kept 0.0f for disaster_assess():
+             * fingertip TMP117 reads ~30-34 C (below FLOOD_SKIN_TEMP_MOD = 34.0 C),
+             * so passing raw peripheral skin temp would false-trigger flood hypothermia.
+             * disaster_assess() therefore uses its BME280 ambient cold-stress proxy,
+             * while TMP117 feeds display, skin_thermal.c, and oral-calibrated Moran PSI. */
             env_sensors_t env_for_assessment = env;
 
             /* 1. Execute Clinical Deterministic Rule Engine */
@@ -2509,7 +2519,7 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
                        pm25_raw_pub, pm25_confidence_str(pm25_reading.confidence),
                        pub_skin_temp);
             } else {
-                float tele_spo2 = (spo2 > 0.0f) ? spo2 : g_state.spo2_percent;
+                float tele_spo2 = (spo2 > 0.0f) ? spo2 : spo2_raw_pub;
                 printf("[TELEMETRY] ACQUIRING,HR=%.1f,SPO2=%.1f,RMSSD=%.1f,TEMP=%.1f,HUM=%.1f,PM25=%.1f,RR=%.1f,SQI=%.2f,RRDEPTH=%.1f,RRCONF=%.2f,HRVN=%d,PMRAW=%.1f,PMCONF=%s,SKINTEMP=%.1f,R=%.3f\n",
                        hr, tele_spo2, hrv_snapshot.rmssd,
                        env.ambient_temp_c, env.humidity_pct, env.pm25,
@@ -2898,9 +2908,6 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
             }
             ssd1306_draw_string(&s_ssd1306, 2, 40, buf_hrv);
 
-            // Divider 2: Page 6 (row 48)
-            ssd1306_draw_hline(&s_ssd1306, 0, 48, 128);
-
             // Line 5: Health Condition Alert (TinyML & Disaster Engine) - Page 7 (rows 56-63)
             char buf_cond[32];
             if (sig_stat == SIGNAL_STATUS_NO_FINGER) {
@@ -2915,14 +2922,14 @@ static float s_last_pm10 = 0.0f;   /* coarse-particle proxy for dust detection *
             }
             ssd1306_draw_string(&s_ssd1306, 2, 56, buf_cond);
 
-            /* Row 48 was unused. Put the control PIN there.
+            /* Page 6 (rows 48-55) carries the control PIN (no hline on row 48,
+             * which would strike through the top pixel row of the glyphs).
              *
-             * The access point is open by design, so the endpoints that CHANGE
-             * state (cancel an SOS, rewrite the rescue location) require a PIN.
-             * The person physically holding the device is the one who needs to
-             * read it, so it belongs on the display rather than buried in a log
-             * that needs a laptop and a cable - the exact dependency the local
-             * page exists to remove. */
+             * The access point uses a fixed WPA2 passphrase, so endpoints that
+             * CHANGE state (cancel an SOS, rewrite the rescue location, anchor
+             * skin calibration) require this per-boot PIN. The person physically
+             * holding the device needs to read it directly on screen without a
+             * laptop or USB cable. */
             {
                 char buf_pin[22];
                 snprintf(buf_pin, sizeof(buf_pin), "PIN: %s", web_status_control_pin());
@@ -3181,15 +3188,19 @@ static void task_imu_monitor(void *pvParameters) {
             if (fall_occurred) {
                 s_pending_fall_arm = true;
             }
+            bool fall_armed_now = false;
             if (xSemaphoreTake(s_data_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+                sos_lock();
                 if (s_pending_fall_arm) {
-                    ESP_LOGW(TAG, "[IMU] FALL DETECTED! Arming emergency assist with 10s grace...");
                     sos_arm_fall(now_ms);
                     s_pending_fall_arm = false;
+                    fall_armed_now = true;
                 }
+                sos_state_t cur_sos = sos_get_state();
+                sos_unlock();
 
                 /* Clear latched fall detector alarm if operator/patient cancelled SOS or SOS stood down */
-                if ((sos_get_state() == SOS_CANCELLED || sos_get_state() == SOS_IDLE) &&
+                if ((cur_sos == SOS_CANCELLED || cur_sos == SOS_IDLE) &&
                     fall_detect_is_confirmed(&s_fall_detector)) {
                     fall_detect_clear_alarm(&s_fall_detector);
                 }
@@ -3197,6 +3208,9 @@ static void task_imu_monitor(void *pvParameters) {
                 g_state.imu_motion_energy = fall_detect_get_motion_energy(&s_fall_detector);
                 g_state.fall_state        = fall_detect_get_state(&s_fall_detector);
                 xSemaphoreGive(s_data_mutex);
+            }
+            if (fall_armed_now) {
+                ESP_LOGW(TAG, "[IMU] FALL DETECTED! Arming emergency assist with 10s grace...");
             }
         } else if (s_mpu6050.initialized && ++s_imu_read_errors >= 5) {
             ESP_LOGW(TAG, "MPU6050 read failed five times; retrying sensor initialization");
@@ -3241,10 +3255,15 @@ static void task_cal_console(void *arg)
         if (strncmp(line, "calstat", 7u) == 0) {
             valor_status_t snap;
             web_status_snapshot(&snap);
+            skin_therm_state_t therm_st = SKIN_THERM_UNKNOWN;
+            if (xSemaphoreTake(s_data_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+                therm_st = g_state.skin_therm_state;
+                xSemaphoreGive(s_data_mutex);
+            }
             printf("[CAL] skin=%.2f C  state=%s  settled=%s\n",
                    (double)snap.skin_temp,
-                   skin_therm_state_name(s_skin_therm.state),
-                   (s_skin_therm.state == SKIN_THERM_STABLE) ? "yes" : "no");
+                   skin_therm_state_name(therm_st),
+                   (therm_st == SKIN_THERM_STABLE) ? "yes" : "no");
             /* Report the stored anchor as well: after a reboot this is the only
              * way to tell from the console whether the NVS restore worked (a
              * status other than "uncalibrated" means an offset was loaded). */
@@ -3263,10 +3282,15 @@ static void task_cal_console(void *arg)
             }
             valor_status_t snap;
             web_status_snapshot(&snap);
-            if (s_skin_therm.state != SKIN_THERM_STABLE) {
+            skin_therm_state_t therm_st = SKIN_THERM_UNKNOWN;
+            if (xSemaphoreTake(s_data_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+                therm_st = g_state.skin_therm_state;
+                xSemaphoreGive(s_data_mutex);
+            }
+            if (therm_st != SKIN_THERM_STABLE) {
                 printf("[CAL] rejected: skin not settled (state=%s) - hold still "
                        "until calstat says settled=yes\n",
-                       skin_therm_state_name(s_skin_therm.state));
+                       skin_therm_state_name(therm_st));
                 continue;
             }
             if (!web_status_temp_calib_set(snap.skin_temp, ref_c, "oral")) {
@@ -3417,7 +3441,7 @@ void app_main(void) {
                  PIN_I2C_SDA, PIN_I2C_SCL, I2C_BUS_SPEED_HZ);
         esp32_i2c_hal_scan();
         if (esp32_i2c_hal_probe(0x48) != I2C_HAL_SUCCESS) {
-            ESP_LOGW("TMP117", "TMP117: Device NOT responding at I2C address 0x48! (NO ACK - Hardware Defective/DOA)");
+            ESP_LOGW("TMP117", "TMP117: No ACK at default I2C address 0x48 (will probe 0x48-0x4B below)");
         }
     }
 
@@ -3617,8 +3641,8 @@ void app_main(void) {
         }
         if (!found) {
             ESP_LOGW(TAG, "TMP117 skin probe NOT FOUND at 0x48-0x4B. Skin temperature "
-                          "falls back to the MAX30102 die ESTIMATE, which is "
-                          "uncalibrated and excluded from NEWS2.");
+                          "will be reported as absent (die-based estimate removed) and "
+                          "excluded from NEWS2.");
         }
     }
 
@@ -4914,6 +4938,69 @@ int main(void) {
         return 1;
     }
     printf("  [PASS] Profile 13 SSD1306 Differential Update & MAX30102 Recovery Succeeded!\n");
+
+    /* Profile 14: PMS5003 Staleness Expiry & NULL Guard */
+    printf("\nHost Test - Profile 14: PMS5003 Staleness Expiry:\n");
+    {
+        pms5003_t test_pms;
+        pms5003_data_t pms_out;
+        pms5003_init(&test_pms, 1);
+
+        if (pms5003_get_data(NULL, &pms_out) == 0 || pms5003_get_data(&test_pms, NULL) == 0) {
+            printf("  [FAIL] pms5003_get_data must reject NULL arguments!\n");
+            return 1;
+        }
+        if (pms5003_get_data(&test_pms, &pms_out) == 0) {
+            printf("  [FAIL] Freshly initialized PMS5003 must report no valid data!\n");
+            return 1;
+        }
+
+        /* Construct a valid 32-byte Plantower PMS5003 frame (PM2.5_atm = 42, PM10_atm = 55) */
+        uint8_t frame[PMS5003_FRAME_LEN];
+        memset(frame, 0, sizeof(frame));
+        frame[0]  = PMS5003_START_BYTE_1;
+        frame[1]  = PMS5003_START_BYTE_2;
+        frame[2]  = 0x00u;
+        frame[3]  = 28u;
+        frame[12] = 0x00u;
+        frame[13] = 42u;
+        frame[14] = 0x00u;
+        frame[15] = 55u;
+        uint16_t csum = 0u;
+        for (int i = 0; i < 30; i++) csum = (uint16_t)(csum + frame[i]);
+        frame[30] = (uint8_t)(csum >> 8);
+        frame[31] = (uint8_t)(csum & 0xFFu);
+
+        int parsed = 0;
+        for (int i = 0; i < PMS5003_FRAME_LEN; i++) {
+            parsed = pms5003_feed_byte(&test_pms, frame[i]);
+        }
+        if (parsed != 1) {
+            printf("  [FAIL] Valid PMS5003 frame failed to parse!\n");
+            return 1;
+        }
+        pms5003_set_frame_time(&test_pms, 5000u);
+
+        /* Slightly older caller timestamp (cross-task preemption race) must NOT expire */
+        if (pms5003_expire_data(&test_pms, 4999u, 10000u)) {
+            printf("  [FAIL] Slightly newer PMS5003 frame must not falsely expire!\n");
+            return 1;
+        }
+        /* Within 10 s window must stay valid */
+        if (pms5003_expire_data(&test_pms, 15000u, 10000u) ||
+            pms5003_get_data(&test_pms, &pms_out) != 0 ||
+            pms_out.pm2_5_atm != 42u || pms_out.pm10_atm != 55u) {
+            printf("  [FAIL] PMS5003 data within 10 s must remain readable!\n");
+            return 1;
+        }
+        /* Past 10 s silence must expire and invalidate further reads */
+        if (!pms5003_expire_data(&test_pms, 15001u, 10000u) ||
+            pms5003_get_data(&test_pms, &pms_out) == 0) {
+            printf("  [FAIL] Stale PMS5003 frame (>10 s) must expire!\n");
+            return 1;
+        }
+        printf("  [PASS] Profile 14 PMS5003 Staleness Expiry Succeeded!\n");
+    }
 
     printf("\n>>> ShrikeFi Host Test Completed Successfully <<<\n");
     return 0;

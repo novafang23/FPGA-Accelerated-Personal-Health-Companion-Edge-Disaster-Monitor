@@ -1,9 +1,10 @@
-/* Tests for the control-PIN gate on state-changing endpoints.
+/* Tests for the control-PIN gate and hold_ms parser on state-changing endpoints.
  *
- * Why this file exists: the AP is deliberately OPEN so a rescuer can join with
- * no app. That meant anyone in radio range could POST /api/emergency/cancel and
- * silence an emergency. These tests pin down the gate, including the ways a
- * naive substring match could be fooled.
+ * Why this file exists: the AP uses a fixed WPA2 passphrase so a rescuer can
+ * join with no app. That meant anyone on the AP could POST /api/emergency/cancel
+ * and silence an emergency without a per-boot PIN. These tests pin down the
+ * control-PIN gate and the hold_ms parser, including parameter reordering and
+ * substring spoofing attempts.
  */
 #include <stdio.h>
 #include <string.h>
@@ -56,6 +57,30 @@ int main(void) {
     ck(!web_status_control_pin_matches("spinner=1"), "'spinner=' does not match");
     /* NULL must not crash or authorise. */
     ck(!web_status_control_pin_matches(NULL), "NULL rejected, no crash");
+
+    /* --- hold_ms parser (must not confuse PIN digits with hold_ms) ------- */
+    ck(web_status_parse_hold_ms("hold_ms=3000&pin=1234") == 3000,
+       "hold_ms first param parsed");
+    ck(web_status_parse_hold_ms("pin=1234&hold_ms=3000") == 3000,
+       "hold_ms second param parsed");
+    ck(web_status_parse_hold_ms("pin=5678&hold_ms=0") == 0,
+       "pin=5678 before hold_ms=0 does not spoof hold_ms");
+    ck(web_status_parse_hold_ms("{\"pin\":\"1234\",\"hold_ms\":3000}") == 3000,
+       "JSON hold_ms parsed");
+    ck(web_status_parse_hold_ms("{\"pin\":\"1234\", \"hold_ms\": \"3500\"}") == 3500,
+       "JSON quoted hold_ms parsed");
+    ck(web_status_parse_hold_ms("pin=5678") == -1,
+       "missing hold_ms rejected even when pin>=3000");
+    ck(web_status_parse_hold_ms("my_hold_ms=3000") == -1,
+       "prefixed key my_hold_ms rejected");
+    ck(web_status_parse_hold_ms("hold_ms_extra=3000") == -1,
+       "suffixed key hold_ms_extra rejected");
+    ck(web_status_parse_hold_ms("hold_ms=&pin=3000") == -1,
+       "empty hold_ms= does not steal pin value");
+    ck(web_status_parse_hold_ms("hold_ms=-3000") == -1,
+       "negative hold_ms rejected");
+    ck(web_status_parse_hold_ms(NULL) == -1,
+       "NULL hold_ms rejected, no crash");
 
     /* --- what a caller can still see without a PIN ----------------------- */
     /* There is no data endpoint guarded by the PIN, so its absence must not

@@ -7,6 +7,7 @@
 #ifndef PMS5003_H
 #define PMS5003_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 
@@ -55,6 +56,7 @@ typedef struct {
     int initialized;
     pms5003_data_t last_data;
     int has_valid_data;
+    uint32_t last_frame_ms;
 } pms5003_t;
 
 /*
@@ -81,6 +83,18 @@ int pms5003_feed_byte(pms5003_t *dev, uint8_t byte);
  * Returns 0 on success, -1 if no valid data available.
  */
 int pms5003_get_data(const pms5003_t *dev, pms5003_data_t *data);
+
+/*
+ * Stamp the timestamp (in monotonic ms) of the last parsed frame.
+ * Called automatically on ESP_PLATFORM; exposed for deterministic host tests.
+ */
+void pms5003_set_frame_time(pms5003_t *dev, uint32_t now_ms);
+
+/*
+ * Expire stale cached PM data when no valid frame has arrived within
+ * max_age_ms. Returns true if previously valid data was expired.
+ */
+bool pms5003_expire_data(pms5003_t *dev, uint32_t now_ms, uint32_t max_age_ms);
 
 /*
  * UART RX Task: reads from UART and feeds bytes to parser.

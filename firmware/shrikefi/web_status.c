@@ -62,6 +62,7 @@ static bool         s_temp_calib_inited = false;
  *
  *     POST /api/emergency/cancel   silences an emergency
  *     POST /location               rewrites the deployment location
+ *     GET  /cal                    anchors skin-to-core temperature offset
  *
  * Without a PIN, anyone who knew the passphrase could cancel an SOS. The
  * same-origin check and the 3-second hold stop accidental taps, but neither is
@@ -130,11 +131,77 @@ bool web_status_control_pin_matches(const char *haystack)
 
 
 
-/* Spinlock protecting the decimated PPG ring. Declared here because the
- * producer (PPG task) and the consumer (HTTP task) are on different cores. */
+static bool is_key_ident_char(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_';
+}
+
+/* Extract the non-negative integer value of `hold_ms` from a form body, query
+ * string, or JSON-ish fragment. Never relies on the first '=' in the buffer, so
+ * parameter order (e.g. `pin=5678&hold_ms=0`) cannot spoof the hold duration. */
+int web_status_parse_hold_ms(const char *haystack)
+{
+    static const char key[] = "hold_ms";
+    const size_t key_len = sizeof(key) - 1u;
+    if (!haystack) return -1;
+
+    for (const char *p = haystack; (p = strstr(p, key)) != NULL; p += key_len) {
+        if (p > haystack && is_key_ident_char(p[-1])) continue;
+        const char *v = p + key_len;
+        if (is_key_ident_char(*v)) continue;
+
+        if (*v == '"' || *v == '\'') v++;
+        while (*v == ' ' || *v == '\t') v++;
+        if (*v != '=' && *v != ':') continue;
+        v++;
+        while (*v == ' ' || *v == '\t') v++;
+        if (*v == '"' || *v == '\'') v++;
+
+        if (*v < '0' || *v > '9') continue;
+        long val = 0;
+        while (*v >= '0' && *v <= '9') {
+            if (val < 1000000L) {
+                val = val * 10L + (long)(*v - '0');
+            }
+            v++;
+        }
+        if (*v != '\0' && *v != '&' && *v != ',' && *v != '}' &&
+            *v != '"' && *v != '\'' && *v != ' ' && *v != '\t' &&
+            *v != '\r' && *v != '\n') {
+            continue;
+        }
+        return (int)val;
+    }
+    return -1;
+}
+
+/* Spinlock protecting the decimated PPG ring, and mutex protecting shared
+ * status/history/calibration state. Declared here so calibration helpers and
+ * snapshot publishers share one consistent lock ordering. */
 #ifdef ESP_PLATFORM
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "esp_timer.h"
 static portMUX_TYPE s_ppg_mux = portMUX_INITIALIZER_UNLOCKED;
+static SemaphoreHandle_t s_lock = NULL;
+
+/* The history and calibration modules are usable before web_status_start()
+ * (app_main calls web_status_history_init() independently, and a publish can
+ * arrive from the monitor task first). Create the mutex lazily here so those
+ * callers never run unlocked merely because the HTTP server has not started yet. */
+static bool ensure_lock(void) {
+    if (s_lock == NULL) {
+        s_lock = xSemaphoreCreateMutex();
+    }
+    return s_lock != NULL;
+}
+#define WS_LOCK()   do { (void)ensure_lock(); if (s_lock) xSemaphoreTake(s_lock, portMAX_DELAY); } while (0)
+#define WS_UNLOCK() do { if (s_lock) xSemaphoreGive(s_lock); } while (0)
+#else
+#define WS_LOCK()   do { } while (0)
+#define WS_UNLOCK() do { } while (0)
 #endif
 
 /* ------------------------------------------------------------------------- */
@@ -263,23 +330,12 @@ static void cal_persist_load(void)
     nvs_close(h);
 }
 
-static void cal_persist_save(void)
+static void cal_persist_save_rec(const cal_persist_t *rec)
 {
     nvs_handle_t h;
-    if (!cal_nvs_open(&h)) return;
+    if (!rec || !cal_nvs_open(&h)) return;
 
-    cal_persist_t rec;
-    memset(&rec, 0, sizeof rec);
-    rec.magic         = CAL_PERSIST_MAGIC;
-    rec.version       = CAL_PERSIST_VER;
-    rec.offset_c      = s_temp_calib.offset_c;
-    rec.ref_c         = s_temp_calib.ref_c;
-    rec.skin_at_cal_c = s_temp_calib.skin_at_cal_c;
-    rec.cal_ms        = s_temp_calib.cal_ms;
-    if (s_temp_calib.ref_site) {
-        strncpy(rec.site, s_temp_calib.ref_site, sizeof rec.site - 1u);
-    }
-    if (nvs_set_blob(h, CAL_NVS_BLOB, &rec, sizeof rec) == ESP_OK) {
+    if (nvs_set_blob(h, CAL_NVS_BLOB, rec, sizeof *rec) == ESP_OK) {
         const uint32_t now = calib_now_ms();
         nvs_set_u32(h, CAL_NVS_CLOCK, now);
         s_clk_flushed_ms = now;
@@ -304,8 +360,9 @@ static void cal_persist_tick(void)
 }
 #endif /* ESP_PLATFORM */
 
-/* Initialise once, restoring a stored offset if one is present. */
-static void calib_ensure_init(void)
+/* Initialise once, restoring a stored offset if one is present.
+ * Must be called with WS_LOCK() held. */
+static void calib_ensure_init_locked(void)
 {
     if (s_temp_calib_inited) return;
     skin_calib_init(&s_temp_calib);
@@ -315,26 +372,14 @@ static void calib_ensure_init(void)
 #endif
 }
 
-bool web_status_temp_calib_set(float skin_c, float ref_c, const char *site)
-{
-    calib_ensure_init();
-    const uint32_t now_ms = calib_now_ms();
-    /* +1 so a calibration taken at the same millisecond as the query is not
-     * immediately rejected as "stale" by a zero/negative elapsed check. */
-    const bool cal_ok = skin_calib_set(&s_temp_calib, skin_c, ref_c, site, now_ms + 1u);
-#ifdef ESP_PLATFORM
-    if (cal_ok) cal_persist_save();
-#endif
-    return cal_ok;
-}
-
-bool web_status_core_from_skin(float skin_c, float *out_core_c,
-                               const char **out_status)
+/* Must be called with WS_LOCK() held. */
+static bool core_from_skin_locked(float skin_c, float *out_core_c,
+                                  const char **out_status)
 {
     if (out_core_c) *out_core_c = 0.0f;
     if (out_status) *out_status = "uncalibrated";
 
-    calib_ensure_init();
+    calib_ensure_init_locked();
     if (!(skin_c > 0.0f)) return false;
 
     const uint32_t now_ms = calib_now_ms();
@@ -345,6 +390,48 @@ bool web_status_core_from_skin(float skin_c, float *out_core_c,
     if (!ok) return false;
     if (out_core_c) *out_core_c = core;
     return true;
+}
+
+bool web_status_temp_calib_set(float skin_c, float ref_c, const char *site)
+{
+#ifdef ESP_PLATFORM
+    cal_persist_t rec;
+    memset(&rec, 0, sizeof rec);
+#endif
+    WS_LOCK();
+    calib_ensure_init_locked();
+    const uint32_t now_ms = calib_now_ms();
+    /* +1 so a calibration taken at the same millisecond as the query is not
+     * immediately rejected as "stale" by a zero/negative elapsed check. */
+    const bool cal_ok = skin_calib_set(&s_temp_calib, skin_c, ref_c, site, now_ms + 1u);
+#ifdef ESP_PLATFORM
+    if (cal_ok) {
+        rec.magic         = CAL_PERSIST_MAGIC;
+        rec.version       = CAL_PERSIST_VER;
+        rec.offset_c      = s_temp_calib.offset_c;
+        rec.ref_c         = s_temp_calib.ref_c;
+        rec.skin_at_cal_c = s_temp_calib.skin_at_cal_c;
+        rec.cal_ms        = s_temp_calib.cal_ms;
+        if (s_temp_calib.ref_site) {
+            strncpy(rec.site, s_temp_calib.ref_site, sizeof rec.site - 1u);
+        }
+    }
+#endif
+    WS_UNLOCK();
+#ifdef ESP_PLATFORM
+    /* Commit NVS outside WS_LOCK() so flash writes never stall HTTP/monitor tasks. */
+    if (cal_ok) cal_persist_save_rec(&rec);
+#endif
+    return cal_ok;
+}
+
+bool web_status_core_from_skin(float skin_c, float *out_core_c,
+                               const char **out_status)
+{
+    WS_LOCK();
+    const bool ok = core_from_skin_locked(skin_c, out_core_c, out_status);
+    WS_UNLOCK();
+    return ok;
 }
 
 bool web_status_temp_core(const valor_status_t *s, float *out_core_c,
@@ -358,36 +445,19 @@ bool web_status_temp_core(const valor_status_t *s, float *out_core_c,
 
     if (!s) return false;
 
+    WS_LOCK();
+    calib_ensure_init_locked();
     if (s_temp_calib.valid) {
         if (out_ref_c) *out_ref_c = s_temp_calib.ref_c;
         if (out_site)  *out_site = s_temp_calib.ref_site;
     }
-    return web_status_core_from_skin(s->skin_temp, out_core_c, out_status);
+    const bool ok = core_from_skin_locked(s->skin_temp, out_core_c, out_status);
+    WS_UNLOCK();
+    return ok;
 }
 
 
-#ifdef ESP_PLATFORM
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#include "freertos/semphr.h"
-#include "esp_timer.h"
-static SemaphoreHandle_t s_lock = NULL;
-
-/* The history module is usable before web_status_start() (app_main calls
- * web_status_history_init() independently, and a publish can arrive from the
- * monitor task first). Create the mutex lazily here so those callers never run
- * unlocked merely because the HTTP server has not started yet. */
-static bool ensure_lock(void) {
-    if (s_lock == NULL) {
-        s_lock = xSemaphoreCreateMutex();
-    }
-    return s_lock != NULL;
-}
-#define WS_LOCK()   do { (void)ensure_lock(); if (s_lock) xSemaphoreTake(s_lock, portMAX_DELAY); } while (0)
-#define WS_UNLOCK() do { if (s_lock) xSemaphoreGive(s_lock); } while (0)
-#else
-#define WS_LOCK()   do { } while (0)
-#define WS_UNLOCK() do { } while (0)
+#ifndef ESP_PLATFORM
 static void history_nvs_load(void) { }
 static void history_nvs_store(const uint8_t *blob, size_t len) {
     (void)blob;
@@ -1486,6 +1556,9 @@ static esp_err_t h_options(httpd_req_t *req) {
     return httpd_resp_send(req, NULL, 0);
 }
 
+/* Forward declaration for mutating GET /cal PIN check. */
+static bool control_pin_authorised(httpd_req_t *req, const char *body);
+
 /* ---- /cal : record an oral reference and derive the core offset -----------
  *
  * A fingertip probe reads 3-7 C below core and the gap is vasoconstriction,
@@ -1495,7 +1568,7 @@ static esp_err_t h_options(httpd_req_t *req) {
  * core = skin + offset for as long as that offset holds.
  *
  * Usage from the SoftAP page or any phone on VALOR-0081:
- *     http://192.168.4.1/cal?ref=36.6
+ *     http://192.168.4.1/cal?ref=36.6&pin=<4-digit-PIN>
  *
  * The current skin value is read from the last published snapshot, so the
  * caller must have a settled finger on the sensor BEFORE calling this. That is
@@ -1503,21 +1576,29 @@ static esp_err_t h_options(httpd_req_t *req) {
  * describe the same moment.
  *
  * Deliberately GET, not POST: this is a single-purpose demo endpoint on a
- * private AP and a plain URL is what a user can type on a phone. It is
- * idempotent in the sense that repeating it with the same reference simply
- * re-derives the same offset. */
+ * private AP and a plain URL is what a user can type on a phone. It requires
+ * the per-boot control PIN shown on the OLED because it modifies NVS-backed
+ * core-temperature calibration state. */
 static esp_err_t h_cal(httpd_req_t *req) {
     char q[96];
     char refbuf[24] = {0};
     valor_status_t snap;
 
-    calib_ensure_init();
+    if (!control_pin_authorised(req, NULL)) {
+        httpd_resp_set_status(req, "403 Forbidden");
+        httpd_resp_set_type(req, "application/json");
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        httpd_resp_set_hdr(req, HTTP_CORS_ALLOW_ORIGIN, "*");
+        httpd_resp_sendstr(req,
+            "{\"ok\":false,\"error\":\"PIN required - use /cal?ref=<oral_temp_C>&pin=<4-digit-PIN>\"}");
+        return ESP_OK;
+    }
 
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK ||
         httpd_query_key_value(q, "ref", refbuf, sizeof(refbuf)) != ESP_OK) {
         httpd_resp_set_type(req, "application/json");
         httpd_resp_sendstr(req,
-            "{\"ok\":false,\"error\":\"missing ?ref=<oral_temp_C>\"}");
+            "{\"ok\":false,\"error\":\"missing ?ref=<oral_temp_C>&pin=<4-digit-PIN>\"}");
         return ESP_OK;
     }
 
@@ -1665,7 +1746,7 @@ static esp_err_t h_sos_cancel(httpd_req_t *req) {
      * knows the passphrase could still hold the button - which is why the
      * control PIN is required above. The hold stops accidental taps; the PIN
      * stops anyone without the credential. */
-    char body[32];
+    char body[96];
     int len = req->content_len;
     if (len <= 0 || len >= (int)sizeof(body)) {
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "hold_ms required");
@@ -1682,8 +1763,7 @@ static esp_err_t h_sos_cancel(httpd_req_t *req) {
         return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN,
                                    "PIN required - read it on the device display");
     }
-    char *eq = strchr(body, '=');
-    int hold_ms = atoi(eq ? eq + 1 : body);
+    int hold_ms = web_status_parse_hold_ms(body);
     if (hold_ms < 3000) {
         return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "hold for 3 s to cancel");
     }
@@ -1712,9 +1792,8 @@ static esp_err_t h_sos_cancel(httpd_req_t *req) {
  * is no keypad, and a serial console needs a laptop and a cable, which is the
  * exact dependency the local page exists to remove. */
 static esp_err_t h_set_location(httpd_req_t *req) {
-    /* The AP stays open for emergency access. Requiring the page's same-origin
-     * Origin header blocks cross-site browser form submissions, but is not
-     * authentication: a client deliberately connected to the AP can still post. */
+    /* Requiring the page's same-origin Origin header blocks cross-site browser
+     * form submissions; the per-boot PIN check below authenticates the caller. */
     if (!location_request_is_same_origin(req)) {
         return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "same-origin request required");
     }

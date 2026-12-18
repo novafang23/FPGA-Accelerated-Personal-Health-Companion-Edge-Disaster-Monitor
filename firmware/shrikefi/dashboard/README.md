@@ -139,7 +139,7 @@ are now calculated for real on-device.
 >
 > | `psisrc` | Meaning |
 > |---|---|
-> | `CORE` | The TMP117 reading has been anchored to a reference thermometer this session (`/cal?ref=<oral_temp_C>`) **and** the periphery is thermally settled, so the calibrated core value is used |
+> | `CORE` | The TMP117 reading has been anchored to a reference thermometer this session (`/cal?ref=<oral_temp_C>&pin=<PIN>`) **and** the periphery is thermally settled, so the calibrated core value is used |
 > | `EST` | Heart-rate + ambient heuristic — the fallback whenever no calibration is active |
 > | `NONE` | Nothing usable this cycle (no heart rate, or no plausible ambient reading) |
 >

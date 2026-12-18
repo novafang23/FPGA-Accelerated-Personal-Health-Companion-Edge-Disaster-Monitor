@@ -203,17 +203,10 @@ int ssd1306_resync(ssd1306_t *disp) {
 int ssd1306_update(ssd1306_t *disp) {
     if (!disp || !disp->initialized) return -1;
 
-    /* Keep the complete command-plus-frame transfer atomic. MAX30102 and
-     * MPU6050 run in separate tasks on the same I2C bus; interleaving an OLED
-     * page transfer with a sensor transaction can leave the OLED in a partial
-     * frame and make it appear to reset. The HAL mutex is recursive because
-     * each individual write also takes it. */
-    esp32_i2c_hal_lock();
-
-    /* Differential dirty-page update:
-     * Compare each of the 8 pages (128 bytes each) against last_framebuf.
-     * Transmit only modified pages. If no pages changed, 0 writes are issued,
-     * completely eliminating idle bus traffic and visual flicker. */
+    /* Keep each dirty page's window-command + 128-byte data burst atomic while
+     * releasing the bus between pages so Core 0's 100 Hz MAX30102 FIFO drain
+     * never waits behind a full 8-page (~100 ms) OLED refresh. The HAL mutex is
+     * recursive because each individual write also takes it. */
     for (int p = 0; p < SSD1306_PAGES; p++) {
         uint8_t *curr = &disp->framebuf[p * SSD1306_WIDTH];
         uint8_t *last = &disp->last_framebuf[p * SSD1306_WIDTH];
@@ -227,18 +220,19 @@ int ssd1306_update(ssd1306_t *disp) {
             SSD1306_SET_COL_ADDR, 0x00, 0x7F,
             SSD1306_SET_PAGE_ADDR, (uint8_t)p, (uint8_t)p
         };
-        if (esp32_i2c_hal_write_raw(disp->addr, page_cmds, sizeof(page_cmds)) != I2C_HAL_SUCCESS) {
-            esp32_i2c_hal_unlock();
-            ssd1306_resync(disp);
-            return -1;
-        }
-
         /* Send single page data burst (1 control byte + 128 data bytes = 129 bytes) */
         uint8_t data_buf[SSD1306_WIDTH + 1];
         data_buf[0] = SSD1306_DATA_STREAM;
         memcpy(&data_buf[1], curr, SSD1306_WIDTH);
-        if (esp32_i2c_hal_write_raw(disp->addr, data_buf, sizeof(data_buf)) != I2C_HAL_SUCCESS) {
-            esp32_i2c_hal_unlock();
+
+        esp32_i2c_hal_lock();
+        int rc = esp32_i2c_hal_write_raw(disp->addr, page_cmds, sizeof(page_cmds));
+        if (rc == I2C_HAL_SUCCESS) {
+            rc = esp32_i2c_hal_write_raw(disp->addr, data_buf, sizeof(data_buf));
+        }
+        esp32_i2c_hal_unlock();
+
+        if (rc != I2C_HAL_SUCCESS) {
             ssd1306_resync(disp);
             return -1;
         }
@@ -246,7 +240,6 @@ int ssd1306_update(ssd1306_t *disp) {
         memcpy(last, curr, SSD1306_WIDTH);
     }
 
-    esp32_i2c_hal_unlock();
     return 0;
 }
 

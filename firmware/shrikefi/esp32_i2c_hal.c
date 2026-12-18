@@ -151,7 +151,7 @@ esp32_i2c_handle_t* esp32_i2c_hal_get_handle(void) {
 
 int esp32_i2c_hal_read(uint8_t dev_addr, uint8_t reg_addr, uint8_t *data, uint16_t len) {
     i2c_lock();
-    esp_err_t err = i2c_master_write_read_device(s_i2c_num, dev_addr, &reg_addr, 1, data, len, 1000 / portTICK_PERIOD_MS);
+    esp_err_t err = i2c_master_write_read_device(s_i2c_num, dev_addr, &reg_addr, 1, data, len, pdMS_TO_TICKS(50));
     i2c_unlock();
     return (err == ESP_OK) ? I2C_HAL_SUCCESS : I2C_HAL_ERROR;
 }
@@ -162,14 +162,14 @@ int esp32_i2c_hal_write(uint8_t dev_addr, uint8_t reg_addr, const uint8_t *data,
     buf[0] = reg_addr;
     for (int i = 0; i < len; i++) buf[i + 1] = data[i];
     i2c_lock();
-    esp_err_t err = i2c_master_write_to_device(s_i2c_num, dev_addr, buf, len + 1, 1000 / portTICK_PERIOD_MS);
+    esp_err_t err = i2c_master_write_to_device(s_i2c_num, dev_addr, buf, len + 1, pdMS_TO_TICKS(50));
     i2c_unlock();
     return (err == ESP_OK) ? I2C_HAL_SUCCESS : I2C_HAL_ERROR;
 }
 
 int esp32_i2c_hal_write_raw(uint8_t dev_addr, const uint8_t *data, uint16_t len) {
     i2c_lock();
-    esp_err_t err = i2c_master_write_to_device(s_i2c_num, dev_addr, data, len, 1000 / portTICK_PERIOD_MS);
+    esp_err_t err = i2c_master_write_to_device(s_i2c_num, dev_addr, data, len, pdMS_TO_TICKS(50));
     i2c_unlock();
     return (err == ESP_OK) ? I2C_HAL_SUCCESS : I2C_HAL_ERROR;
 }

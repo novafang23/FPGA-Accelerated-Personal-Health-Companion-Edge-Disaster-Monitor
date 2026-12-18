@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 #include "driver/uart.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 static const char *TAG = "PMS5003";
 static portMUX_TYPE s_pms_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -57,6 +58,10 @@ static int pms5003_parse_frame(pms5003_t *dev) {
         return -1;
     }
 
+#ifdef ESP_PLATFORM
+    uint32_t frame_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
+    if (frame_ms == 0u) frame_ms = 1u;
+#endif
     PMS_LOCK();
     dev->last_data.pm1_0_cf1   = extract_u16(buf, 4);
     dev->last_data.pm2_5_cf1   = extract_u16(buf, 6);
@@ -75,6 +80,9 @@ static int pms5003_parse_frame(pms5003_t *dev) {
 
     dev->last_data.valid = 1;
     dev->has_valid_data = 1;
+#ifdef ESP_PLATFORM
+    dev->last_frame_ms = frame_ms;
+#endif
     PMS_UNLOCK();
 
     return 0;
@@ -90,6 +98,7 @@ int pms5003_init(pms5003_t *dev, int uart_num) {
     dev->initialized = 1;
     dev->last_data.valid = 0;
     dev->has_valid_data = 0;
+    dev->last_frame_ms = 0u;
 
     return 0;
 }
@@ -135,11 +144,38 @@ int pms5003_feed_byte(pms5003_t *dev, uint8_t byte) {
 }
 
 int pms5003_get_data(const pms5003_t *dev, pms5003_data_t *data) {
-    if (!dev->has_valid_data || !data) return -1;
+    if (!dev || !data) return -1;
     PMS_LOCK();
+    if (!dev->has_valid_data) {
+        PMS_UNLOCK();
+        return -1;
+    }
     *data = dev->last_data;
     PMS_UNLOCK();
     return 0;
+}
+
+void pms5003_set_frame_time(pms5003_t *dev, uint32_t now_ms) {
+    if (!dev) return;
+    PMS_LOCK();
+    dev->last_frame_ms = now_ms ? now_ms : 1u;
+    PMS_UNLOCK();
+}
+
+bool pms5003_expire_data(pms5003_t *dev, uint32_t now_ms, uint32_t max_age_ms) {
+    if (!dev) return false;
+    bool expired = false;
+    PMS_LOCK();
+    if (dev->has_valid_data && dev->last_frame_ms != 0u) {
+        int32_t age_ms = (int32_t)(now_ms - dev->last_frame_ms);
+        if (age_ms > 0 && (uint32_t)age_ms > max_age_ms) {
+            dev->has_valid_data = 0;
+            dev->last_data.valid = 0;
+            expired = true;
+        }
+    }
+    PMS_UNLOCK();
+    return expired;
 }
 
 int pms5003_uart_rx_task(pms5003_t *dev, TickType_t timeout) {
